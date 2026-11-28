@@ -248,15 +248,10 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 		return
 	}
 
-	// Key storage for log
-	keys := []string{}
 	envs := config.GetEnvsForJob(job)
-	for _, key := range envs.Order {
-		os.Setenv(key, os.ExpandEnv(envs.Data[key]))
-		keys = append(keys, key)
-	}
+	env := jobEnviron(envs)
 
-	js.writeLog(ctx, run, Debug, fmt.Sprintf("Setting environment variables: %s", strings.Join(keys, ", ")))
+	js.writeLog(ctx, run, Debug, fmt.Sprintf("Setting environment variables: %s", strings.Join(envs.Order, ", ")))
 
 	failed := false
 	timeout := config.GetTimeoutForJob(job)
@@ -271,7 +266,7 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 			if attempt > 0 {
 				js.writeLog(ctx, run, Debug, fmt.Sprintf("Retrying command (attempt %d/%d): %s", attempt, retries, command))
 			}
-			out, err = commands.ExecuteCommandWithContext(ctx, command, timeout)
+			out, err = commands.ExecuteCommandWithEnv(ctx, command, timeout, env)
 			if err == nil {
 				break
 			}
@@ -300,11 +295,23 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 		}
 	}
 
-	for _, key := range envs.Order {
-		os.Unsetenv(key)
-	}
-
 	js.endRun(ctx, run)
+}
+
+func jobEnviron(envs config.OrderedEnvs) []string {
+	values := make(map[string]string, len(envs.Order))
+	lookup := func(key string) string {
+		if value, ok := values[key]; ok {
+			return value
+		}
+		return os.Getenv(key)
+	}
+	env := os.Environ()
+	for _, key := range envs.Order {
+		values[key] = os.Expand(envs.Data[key], lookup)
+		env = append(env, key+"="+values[key])
+	}
+	return env
 }
 
 func (js *JobService) ListJobs() []JobView {
