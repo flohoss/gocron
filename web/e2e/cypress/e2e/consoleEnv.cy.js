@@ -1,0 +1,24 @@
+describe('Terminal job environments', () => {
+  it('should execute a command with the selected job environment', () => {
+    cy.visit('/commands');
+
+    // SLEEP_TIME is 99 for this job vs the 5 default, so 99 proves the job
+    // env was applied to the console command.
+    cy.get('[data-test-id="env-select"]').select('E2E Job Env Overrides Default');
+    cy.get('input[placeholder="Command"]').type('printenv SLEEP_TIME{enter}');
+
+    cy.contains('code', 'Setting environment variables: SLEEP_TIME', { timeout: 15000 }).should('exist');
+    cy.contains('code', '99', { timeout: 15000 }).should('exist');
+  });
+
+  it('should execute without envs when no job is selected', () => {
+    cy.visit('/commands');
+
+    cy.get('[data-test-id="env-select"]').should('have.value', '');
+    cy.get('input[placeholder="Command"]').type('echo plain{enter}');
+
+    cy.contains('code', 'Setting environment variables', { timeout: 15000 }).should('not.exist');
+    cy.contains('code', 'Executing command: echo plain', { timeout: 15000 }).should('exist');
+    cy.contains('code', 'plain', { timeout: 15000 }).should('exist');
+  });
+});

@@ -18,6 +18,8 @@ terminal:
       allow_all_args: true
     sh:
       allow_all_args: true
+    printenv:
+      allow_all_args: true
     docker:
       args:
         - ps
