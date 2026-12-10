@@ -10,6 +10,7 @@ type CommandInfo = {
 export const useCommands = createGlobalState(() => {
   const responses = ref<CommandInfo[]>([]);
   const history = ref<string[]>([]);
+  const selectedJobSlug = ref('');
 
   function addResponse(response: CommandInfo) {
     responses.value.push(response);
@@ -26,6 +27,7 @@ export const useCommands = createGlobalState(() => {
   return {
     responses,
     history,
+    selectedJobSlug,
     addResponse,
     addToHistory,
     clearResponses,

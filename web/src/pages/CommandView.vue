@@ -6,9 +6,11 @@ import { postCommand } from '../client/sdk.gen';
 import { GetColor } from '../severity';
 import { useCommands } from '../stores/useCommands';
 import { useAuth } from '../stores/useAuth';
+import { useJobs } from '../stores/useJobs';
 
-const { responses, history, addResponse, addToHistory, clearResponses } = useCommands();
+const { responses, history, addResponse, addToHistory, clearResponses, selectedJobSlug } = useCommands();
 const { canUseApp } = useAuth();
+const { jobs } = useJobs();
 
 const { data, close } = useEventSource(
   computed(() => (canUseApp.value ? '/api/events?stream=command' : undefined)),
@@ -27,11 +29,13 @@ watch(data, () => {
 
 const command = ref('');
 const historyIndex = ref(-1);
+const jobOptions = computed(() => [...jobs.value.values()]);
 
 function executeCommand() {
   postCommand({
     body: {
       command: command.value,
+      job_slug: selectedJobSlug.value ? selectedJobSlug.value : undefined,
     },
   });
   addToHistory(command.value);
@@ -88,6 +92,13 @@ watchEffect(() => {
     </template>
     <template v-slot:bottom>
       <div class="grid gap-5">
+        <label class="select w-full">
+          <span class="icon-[fa7-solid--briefcase] size-4"></span>
+          <select v-model="selectedJobSlug" data-test-id="env-select" aria-label="Job environment">
+            <option value="">No environment</option>
+            <option v-for="job in jobOptions" :key="job.slug" :value="job.slug">{{ job.name }}</option>
+          </select>
+        </label>
         <label class="input w-full">
           <span class="icon-[fa7-solid--terminal] size-4"></span>
           <input
