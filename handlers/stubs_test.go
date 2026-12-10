@@ -23,9 +23,9 @@ func (s *stubJobService) GetHandler() echo.HandlerFunc {
 
 func (s *stubJobService) IsIdle() bool { return true }
 
-func (s *stubJobService) ExecuteJobs([]config.Job) {}
+func (s *stubJobService) ExecuteJobs([]config.Job) bool { return true }
 
-func (s *stubJobService) ExecuteJob(*config.Job) {}
+func (s *stubJobService) ExecuteJob(*config.Job) bool { return true }
 
 func (s *stubJobService) ListJobs() []services.JobView { return nil }
 

@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +83,94 @@ func TestGenerateUniqueTimestamp_ConcurrentCallsAreUnique(t *testing.T) {
 	}
 }
 
+func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var paths []string
+	var mu sync.Mutex
+	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+	}))
+	defer ping.Close()
+
+	loadJobsConfig(t, config.HealthCheck{
+		Type:    http.MethodPost,
+		Start:   config.Url{Url: ping.URL + "/start"},
+		End:     config.Url{Url: ping.URL + "/end"},
+		Failure: config.Url{Url: ping.URL + "/failure"},
+	})
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	succeeded := js.ExecuteJobs([]config.Job{
+		{Name: "ping ok", Slug: "ping-ok", Commands: []string{"echo hello"}},
+		{Name: "ping fail", Slug: "ping-fail", Commands: []string{"exit 1"}},
+	})
+	if succeeded {
+		t.Fatal("expected ExecuteJobs to report failure")
+	}
+
+	want := []string{"/start", "/failure"}
+	if len(paths) != len(want) {
+		t.Fatalf("unexpected pings: got %v want %v", paths, want)
+	}
+	for i, wantPath := range want {
+		if paths[i] != wantPath {
+			t.Fatalf("unexpected ping at %d: got %v want %v", i, paths, want)
+		}
+	}
+}
+
+func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var paths []string
+	var mu sync.Mutex
+	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+	}))
+	defer ping.Close()
+
+	loadJobsConfig(t, config.HealthCheck{
+		Type:    http.MethodPost,
+		Start:   config.Url{Url: ping.URL + "/start"},
+		End:     config.Url{Url: ping.URL + "/end"},
+		Failure: config.Url{Url: ping.URL + "/failure"},
+	})
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	if !js.ExecuteJobs([]config.Job{{Name: "ping ok", Slug: "ping-ok", Commands: []string{"echo hello"}}}) {
+		t.Fatal("expected ExecuteJobs to report success")
+	}
+
+	want := []string{"/start", "/end"}
+	if len(paths) != len(want) {
+		t.Fatalf("unexpected pings: got %v want %v", paths, want)
+	}
+	for i, wantPath := range want {
+		if paths[i] != wantPath {
+			t.Fatalf("unexpected ping at %d: got %v want %v", i, paths, want)
+		}
+	}
+}
+
 func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
 	js := &JobService{
 		jobCtx:    context.Background(),
@@ -129,6 +219,27 @@ func setupTestDB(t *testing.T) *jobs.Queries {
 	})
 
 	return queries
+}
+
+func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) {
+	t.Helper()
+
+	v := viper.New()
+	v.Set("log_level", "info")
+	v.Set("time_zone", "UTC")
+	v.Set("delete_runs_after_days", 0)
+	v.Set("server.address", "127.0.0.1")
+	v.Set("server.port", 8156)
+	v.Set("terminal.allow_all_commands", true)
+	v.Set("healthcheck", healthcheck)
+	v.Set("jobs", []map[string]any{{
+		"name":     "Config Load Job",
+		"commands": []string{"echo hello"},
+	}})
+
+	if err := config.ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
 }
 
 func TestStopRunning_MarksRunningAsCanceled(t *testing.T) {
@@ -215,7 +326,7 @@ func TestExecuteJob_Success(t *testing.T) {
 		Commands: []string{"echo hello"},
 	}
 
-	js.ExecuteJob(job)
+	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
 		JobSlug: "test-success",
@@ -253,7 +364,7 @@ func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
 		Commands: []string{`test "$GOCRON_TEST_ENV" = job-process`},
 	}
 
-	js.ExecuteJob(job)
+	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
 		JobSlug: "test-env",
@@ -287,7 +398,7 @@ func TestExecuteJob_Failure(t *testing.T) {
 		Commands: []string{"exit 1"},
 	}
 
-	js.ExecuteJob(job)
+	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
 		JobSlug: "test-failure",
@@ -326,7 +437,7 @@ func TestExecuteJob_Canceled(t *testing.T) {
 		cancel()
 	}()
 
-	js.ExecuteJob(job)
+	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
 		JobSlug: "test-canceled",
@@ -449,7 +560,7 @@ func TestExecuteJob_Timeout(t *testing.T) {
 		Commands: []string{"sleep 30"},
 	}
 
-	js.ExecuteJob(job)
+	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
 		JobSlug: "test-timeout",

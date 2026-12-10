@@ -210,11 +210,11 @@ func deleteOrphanedRuns(queries *jobs.Queries) {
 	queries.DeleteObsoleteRuns(context.Background(), slugs)
 }
 
-func (js *JobService) ExecuteJobs(jobs []config.Job) {
+func (js *JobService) ExecuteJobs(jobs []config.Job) bool {
 	js.jobMu.Lock()
 	if js.jobRunning || !js.IsIdle() {
 		js.jobMu.Unlock()
-		return
+		return false
 	}
 	js.jobRunning = true
 	js.jobMu.Unlock()
@@ -227,24 +227,31 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) {
 	if len(jobs) == 0 {
 		jobs = config.GetJobs()
 	}
+
 	healthcheck.SendStart()
+	succeeded := true
 	for _, job := range jobs {
-		if len(jobs) > 0 && job.Disabled {
+		if job.Disabled {
 			continue
 		}
-		js.ExecuteJob(&job)
+		if !js.ExecuteJob(&job) {
+			succeeded = false
+		}
 	}
-	healthcheck.SendEnd()
+	if succeeded {
+		healthcheck.SendEnd()
+	}
+	return succeeded
 }
 
-func (js *JobService) ExecuteJob(job *config.Job) {
+func (js *JobService) ExecuteJob(job *config.Job) bool {
 	ctx := js.jobCtx
 
 	run, err := js.startRun(ctx, job.Name, job.Slug)
 	if err != nil {
 		slog.Error(err.Error())
 		healthcheck.SendFailure()
-		return
+		return false
 	}
 
 	envs := config.GetEnvsForJob(job)
@@ -252,7 +259,7 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 
 	js.writeLog(ctx, run, Debug, envKeysMessage(envs.Order))
 
-	failed := false
+	succeeded := true
 	timeout := config.GetTimeoutForJob(job)
 	retries := config.GetRetriesForJob(job)
 	for _, command := range config.GetCommandsForJob(job) {
@@ -276,7 +283,7 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 			if errors.Is(err, context.Canceled) {
 				run.StatusID = Canceled.Int64()
 				js.endRun(context.Background(), run)
-				return
+				return false
 			}
 			severity = Error
 			healthcheck.SendFailure()
@@ -284,17 +291,18 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 		js.writeLog(ctx, run, severity, out)
 		if err != nil {
 			js.writeLog(ctx, run, Error, err.Error())
-			failed = true
+			succeeded = false
 			run.StatusID = Stopped.Int64()
 			if !job.DisableFailFast {
 				break
 			}
-		} else if !failed {
+		} else if succeeded {
 			run.StatusID = Finished.Int64()
 		}
 	}
 
 	js.endRun(ctx, run)
+	return succeeded
 }
 
 func jobEnviron(envs config.OrderedEnvs) []string {

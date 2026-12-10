@@ -404,7 +404,7 @@ If the container is killed hard (`SIGKILL`, OOM, power loss), the graceful path 
 
 ### Failure notifications
 
-Configure the `healthcheck` section to send HTTP callbacks at three phases: `start`, `end`, and `failure`. Each phase supports a URL, query params, and a JSON body. This is designed for [Gatus external endpoints with heartbeat](https://gatus.io/docs/monitoring-push-based) — Gatus marks the endpoint unhealthy if it stops receiving pings, so you're alerted both when a job fails and when it doesn't run at all.
+Configure the `healthcheck` section to send HTTP callbacks around each batch of jobs: a `start` ping before the run, a `failure` ping for every failed command, and an `end` ping only when the whole batch succeeded. A single job triggered from the UI or API is pinged the same way, so one failed job can never be followed by a success callback. Each phase supports a URL, query params, and a JSON body. This is designed for [Gatus external endpoints with heartbeat](https://gatus.io/docs/monitoring-push-based) — Gatus marks the endpoint unhealthy if it stops receiving pings, and each ping's `success` param feeds its failure counters, so you're alerted both when a job fails and when it doesn't run at all.
 
 ```yaml
 healthcheck:

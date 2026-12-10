@@ -16,8 +16,8 @@ type JobService interface {
 	GetQueries() *jobs.Queries
 	GetHandler() echo.HandlerFunc
 	IsIdle() bool
-	ExecuteJobs(jobs []config.Job)
-	ExecuteJob(job *config.Job)
+	ExecuteJobs(jobs []config.Job) bool
+	ExecuteJob(job *config.Job) bool
 	ListJobs() []services.JobView
 	ListRuns(name string, limit int64) ([]services.RunView, error)
 }
@@ -116,7 +116,7 @@ func (jh *JobHandler) executeJobHandler(ctx context.Context, input *struct {
 	if job == nil {
 		return nil, huma.Error404NotFound("Job not found")
 	}
-	go jh.JobService.ExecuteJob(job)
+	go jh.JobService.ExecuteJobs([]config.Job{*job})
 	return nil, nil
 }
 
