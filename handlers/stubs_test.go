@@ -31,6 +31,8 @@ func (s *stubJobService) ListJobs() []services.JobView { return nil }
 
 func (s *stubJobService) ListRuns(string, int64) ([]services.RunView, error) { return nil, nil }
 
-type stubCommandsService struct{}
+type stubCommandsService struct{ calledWith []string }
 
-func (s *stubCommandsService) ExecuteCommand(string) {}
+func (s *stubCommandsService) ExecuteCommand(cmdString, jobSlug string) {
+	s.calledWith = append(s.calledWith, cmdString+"\x00"+jobSlug)
+}

@@ -1,10 +1,14 @@
 package services
 
 import (
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/flohoss/gocron/config"
+	"github.com/flohoss/gocron/internal/events"
+	"github.com/spf13/viper"
 )
 
 func testTerminalSettings() config.TerminalSettings {
@@ -78,5 +82,101 @@ func TestExecute_AllowAllArgsCommandAccepted(t *testing.T) {
 	}
 	if !strings.Contains(out, "hello") {
 		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
+func loadEnvTestJob(t *testing.T) {
+	t.Helper()
+
+	v := viper.New()
+	v.Set("time_zone", "UTC")
+	v.Set("server.address", "127.0.0.1")
+	v.Set("server.port", 8156)
+	v.Set("job_defaults.envs", []map[string]any{{"key": "SHARED_BASE", "value": "1"}})
+	v.Set("jobs", []map[string]any{{
+		"name":     "Env Execute Job",
+		"envs":     []map[string]any{{"key": "EXECUTE_TEST_VALUE", "value": "from-env"}},
+		"commands": []string{"echo test"},
+	}})
+	if err := config.ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load test config: %v", err)
+	}
+}
+
+func TestEnvScope_SetsAndRestoresJobEnvs(t *testing.T) {
+	loadEnvTestJob(t)
+	job := config.GetJobByName("env-execute-job")
+	if job == nil {
+		t.Fatal("expected test job to exist")
+	}
+
+	t.Setenv("EXISTING_VAR", "original")
+
+	restore, keys := envScope(config.GetEnvsForJob(job))
+
+	if len(keys) != 2 {
+		restore()
+		t.Fatalf("expected 2 env keys, got %v", keys)
+	}
+	if got := os.Getenv("EXECUTE_TEST_VALUE"); got != "from-env" {
+		restore()
+		t.Fatalf("expected job env to be set, got %q", got)
+	}
+	if got := os.Getenv("SHARED_BASE"); got != "1" {
+		restore()
+		t.Fatalf("expected default env to be set, got %q", got)
+	}
+
+	restore()
+
+	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
+		t.Fatal("expected job env to be unset after restore")
+	}
+	if got := os.Getenv("EXISTING_VAR"); got != "original" {
+		t.Fatalf("expected pre-existing env to be restored, got %q", got)
+	}
+}
+
+func TestExecuteCommand_UsesJobEnvironmentAndUnsetsIt(t *testing.T) {
+	loadEnvTestJob(t)
+
+	events := events.New(nil)
+	cs := NewCommandService(events)
+
+	done := make(chan struct{})
+	go func() {
+		cs.ExecuteCommand("echo value=[$EXECUTE_TEST_VALUE]", "env-execute-job")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ExecuteCommand did not return in time")
+	}
+
+	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
+		t.Fatal("expected the job env to be unset after the command")
+	}
+}
+
+func TestExecuteCommand_UnknownJobLogsErrorWithoutExecuting(t *testing.T) {
+	loadEnvTestJob(t)
+
+	events := events.New(nil)
+	cs := NewCommandService(events)
+
+	done := make(chan struct{})
+	go func() {
+		cs.ExecuteCommand("echo should-not-run", "ghost-job")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("ExecuteCommand did not return in time")
+	}
+
+	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
+		t.Fatal("expected no job env to be set for an unknown job")
 	}
 }

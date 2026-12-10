@@ -21,8 +21,28 @@ func NewCommandService(e *events.Event) *CommandsService {
 	}
 }
 
-func (cs *CommandsService) ExecuteCommand(cmdString string) {
-	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command: %s", cmdString))
+func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
+	if jobSlug == "" {
+		cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command: %s", cmdString))
+		out, err := execute(cmdString, config.GetTerminalSettings())
+		if err != nil {
+			cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
+		}
+		cs.Events.SendCommandEvent(int(Info), out)
+		return
+	}
+
+	job := config.GetJobByName(jobSlug)
+	if job == nil {
+		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: job %q not found", jobSlug))
+		return
+	}
+
+	restore, keys := envScope(config.GetEnvsForJob(job))
+	defer restore()
+
+	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(keys))
+	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command %q with job %s", cmdString, job.Name))
 	out, err := execute(cmdString, config.GetTerminalSettings())
 	if err != nil {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
