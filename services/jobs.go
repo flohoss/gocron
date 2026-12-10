@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -248,15 +247,10 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 		return
 	}
 
-	// Key storage for log
-	keys := []string{}
-	envs := config.GetEnvsForJob(job)
-	for _, key := range envs.Order {
-		os.Setenv(key, os.ExpandEnv(envs.Data[key]))
-		keys = append(keys, key)
-	}
+	restore, keys := envScope(config.GetEnvsForJob(job))
+	defer restore()
 
-	js.writeLog(ctx, run, Debug, fmt.Sprintf("Setting environment variables: %s", strings.Join(keys, ", ")))
+	js.writeLog(ctx, run, Debug, envKeysMessage(keys))
 
 	failed := false
 	timeout := config.GetTimeoutForJob(job)
@@ -298,10 +292,6 @@ func (js *JobService) ExecuteJob(job *config.Job) {
 		} else if !failed {
 			run.StatusID = Finished.Int64()
 		}
-	}
-
-	for _, key := range envs.Order {
-		os.Unsetenv(key)
 	}
 
 	js.endRun(ctx, run)
