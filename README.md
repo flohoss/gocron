@@ -90,7 +90,7 @@ See the [package](https://search.nixos.org/packages?query=gocron) and [module op
 - **Cron scheduling** — standard 5-field cron expressions.
 - **Per-job environment variables** — each job gets its own env, with `${VAR}` expansion in commands. Job-specific values override defaults with the same key.
 - **Default inheritance** — jobs inherit a default cron, timeout, retries, env vars, and pre/post commands from `job_defaults`.
-- **Web UI** — view jobs, trigger runs, read logs, and use a sandboxed terminal (dark/light mode).
+- **Web UI** — view jobs, trigger runs, read logs, and use a sandboxed terminal (dark/light mode). The terminal can run commands with the environment of any configured job.
 - **SQLite state** — run history and logs persist in a local SQLite database.
 - **Health checks** — HTTP callbacks at job start, end, and failure for alerting.
 - **Pre-installed backup tools** — optionally install restic, borgbackup, rclone, and more.
@@ -433,6 +433,7 @@ Alternatively, install `apprise` via the `software` list to push notifications f
 
 - Commands run inside the container as the process user (root by default in the published image). Use the least-privileged user for jobs that touch sensitive data.
 - The web UI terminal is gated by an allow-list (`terminal.allowed_commands` in the config). Do **not** set `allow_all_commands: true` in production.
+- Selecting a job environment in the terminal executes the command with that job's variables (`job_defaults.envs` merged with the job's `envs`) via an optional `job_slug` form field on `POST /api/command`. It applies the same variables as a run of that job — including any secret values they expand.
 - Put GoCron behind single sign-on ([Single sign-on (OIDC)](#single-sign-on-oidc)) and a TLS-terminating proxy when it is reachable from an untrusted network; without `auth.oidc.enabled` both the UI and the API are open to anyone who can reach the port.
 - The working directory is the container's `/app`. Mount only the directories a job needs.
 
