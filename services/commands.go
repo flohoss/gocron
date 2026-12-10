@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -38,12 +39,11 @@ func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
 		return
 	}
 
-	restore, keys := envScope(config.GetEnvsForJob(job))
-	defer restore()
+	envs := config.GetEnvsForJob(job)
 
-	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(keys))
+	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(envs.Order))
 	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command %q with job %s", cmdString, job.Name))
-	out, err := execute(cmdString, config.GetTerminalSettings())
+	out, err := executeWithEnv(cmdString, config.GetTerminalSettings(), jobEnviron(envs))
 	if err != nil {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 	}
@@ -51,8 +51,12 @@ func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
 }
 
 func execute(cmdString string, settings config.TerminalSettings) (string, error) {
+	return executeWithEnv(cmdString, settings, nil)
+}
+
+func executeWithEnv(cmdString string, settings config.TerminalSettings, env []string) (string, error) {
 	if settings.AllowAllCommands {
-		return commands.ExecuteCommand(cmdString)
+		return commands.ExecuteCommandWithEnv(context.Background(), cmdString, 0, env)
 	}
 
 	parts := strings.Fields(cmdString)
@@ -81,6 +85,7 @@ func execute(cmdString string, settings config.TerminalSettings) (string, error)
 	}
 
 	cmd := exec.Command(cmdName, args...)
+	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), err

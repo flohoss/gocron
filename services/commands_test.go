@@ -103,7 +103,7 @@ func loadEnvTestJob(t *testing.T) {
 	}
 }
 
-func TestEnvScope_SetsAndRestoresJobEnvs(t *testing.T) {
+func TestJobEnviron_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
 	loadEnvTestJob(t)
 	job := config.GetJobByName("env-execute-job")
 	if job == nil {
@@ -112,33 +112,35 @@ func TestEnvScope_SetsAndRestoresJobEnvs(t *testing.T) {
 
 	t.Setenv("EXISTING_VAR", "original")
 
-	restore, keys := envScope(config.GetEnvsForJob(job))
+	env := jobEnviron(config.GetEnvsForJob(job))
 
-	if len(keys) != 2 {
-		restore()
-		t.Fatalf("expected 2 env keys, got %v", keys)
+	joined := map[string]string{}
+	for _, entry := range env {
+		key, value, _ := strings.Cut(entry, "=")
+		joined[key] = value
 	}
-	if got := os.Getenv("EXECUTE_TEST_VALUE"); got != "from-env" {
-		restore()
-		t.Fatalf("expected job env to be set, got %q", got)
+	if got := joined["EXECUTE_TEST_VALUE"]; got != "from-env" {
+		t.Fatalf("expected job env in environ, got %q", got)
 	}
-	if got := os.Getenv("SHARED_BASE"); got != "1" {
-		restore()
-		t.Fatalf("expected default env to be set, got %q", got)
+	if got := joined["SHARED_BASE"]; got != "1" {
+		t.Fatalf("expected default env in environ, got %q", got)
+	}
+	if got := joined["EXISTING_VAR"]; got != "original" {
+		t.Fatalf("expected process env carried over, got %q", got)
 	}
 
-	restore()
-
-	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
-		t.Fatal("expected job env to be unset after restore")
+	if got := os.Getenv("EXECUTE_TEST_VALUE"); got != "" {
+		t.Fatalf("expected process env untouched, got %q", got)
 	}
 	if got := os.Getenv("EXISTING_VAR"); got != "original" {
-		t.Fatalf("expected pre-existing env to be restored, got %q", got)
+		t.Fatalf("expected pre-existing env untouched, got %q", got)
 	}
 }
 
-func TestExecuteCommand_UsesJobEnvironmentAndUnsetsIt(t *testing.T) {
+func TestExecuteCommand_UsesJobEnvironmentWithoutTouchingProcess(t *testing.T) {
 	loadEnvTestJob(t)
+
+	t.Setenv("EXECUTE_TEST_VALUE", "process-value")
 
 	events := events.New(nil)
 	cs := NewCommandService(events)
@@ -154,8 +156,8 @@ func TestExecuteCommand_UsesJobEnvironmentAndUnsetsIt(t *testing.T) {
 		t.Fatal("ExecuteCommand did not return in time")
 	}
 
-	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
-		t.Fatal("expected the job env to be unset after the command")
+	if got := os.Getenv("EXECUTE_TEST_VALUE"); got != "process-value" {
+		t.Fatalf("expected process env untouched, got %q", got)
 	}
 }
 

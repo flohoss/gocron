@@ -14,6 +14,10 @@ func ExecuteCommand(cmdString string) (string, error) {
 }
 
 func ExecuteCommandWithContext(ctx context.Context, cmdString string, timeout time.Duration) (string, error) {
+	return ExecuteCommandWithEnv(ctx, cmdString, timeout, nil)
+}
+
+func ExecuteCommandWithEnv(ctx context.Context, cmdString string, timeout time.Duration, env []string) (string, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeout)
@@ -21,6 +25,7 @@ func ExecuteCommandWithContext(ctx context.Context, cmdString string, timeout ti
 	}
 
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdString)
+	cmd.Env = env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {

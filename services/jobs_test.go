@@ -232,6 +232,44 @@ func TestExecuteJob_Success(t *testing.T) {
 	}
 }
 
+// A job env that overrides a variable gocron already has (like PATH) must
+// only apply to that job's commands, not to gocron itself or later jobs.
+func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Setenv("GOCRON_TEST_ENV", "process")
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	job := &config.Job{
+		Name:     "test env",
+		Slug:     "test-env",
+		Envs:     []config.Env{{Key: "GOCRON_TEST_ENV", Value: "job-${GOCRON_TEST_ENV}"}},
+		Commands: []string{`test "$GOCRON_TEST_ENV" = job-process`},
+	}
+
+	js.ExecuteJob(job)
+
+	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+		JobSlug: "test-env",
+		Limit:   1,
+	})
+	if err != nil {
+		t.Fatalf("failed to get runs: %v", err)
+	}
+	if len(runs) == 0 || runs[0].StatusID != Finished.Int64() {
+		t.Fatalf("expected finished run, got %+v", runs)
+	}
+	if got := os.Getenv("GOCRON_TEST_ENV"); got != "process" {
+		t.Fatalf("process env changed: got %q want %q", got, "process")
+	}
+}
+
 func TestExecuteJob_Failure(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
