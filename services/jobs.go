@@ -27,6 +27,8 @@ const (
 	DATE_FORMAT = "2006-01-02 15:04:05"
 )
 
+var ErrRunActive = errors.New("a run is already active")
+
 func formatTime(startTime int64) string {
 	startSeconds := startTime / 1000
 	t := time.Unix(startSeconds, 0).Local()
@@ -95,7 +97,7 @@ func (js *JobService) setupJobs() {
 	var cronJobs = config.GetAllCrons()
 	for sTime := range cronJobs {
 		if err := js.Scheduler.Add(sTime, func() {
-			js.ExecuteJobs(cronJobs[sTime])
+			_, _ = js.ExecuteJobs(cronJobs[sTime])
 		}); err != nil {
 			slog.Error("Failed to schedule job, skipping", "cron", sTime, "error", err)
 		}
@@ -210,11 +212,11 @@ func deleteOrphanedRuns(queries *jobs.Queries) {
 	queries.DeleteObsoleteRuns(context.Background(), slugs)
 }
 
-func (js *JobService) ExecuteJobs(jobs []config.Job) bool {
+func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 	js.jobMu.Lock()
 	if js.jobRunning || !js.IsIdle() {
 		js.jobMu.Unlock()
-		return false
+		return false, ErrRunActive
 	}
 	js.jobRunning = true
 	js.jobMu.Unlock()
@@ -229,22 +231,31 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) bool {
 	}
 
 	healthcheck.SendStart()
-	succeeded := true
+	var succeeded = true
 	for _, job := range jobs {
 		if job.Disabled {
 			continue
 		}
-		if !js.ExecuteJob(&job) {
+		if !js.runJob(&job) {
 			succeeded = false
 		}
 	}
 	if succeeded {
 		healthcheck.SendEnd()
 	}
-	return succeeded
+	return succeeded, nil
 }
 
 func (js *JobService) ExecuteJob(job *config.Job) bool {
+	healthcheck.SendStart()
+	succeeded := js.runJob(job)
+	if succeeded {
+		healthcheck.SendEnd()
+	}
+	return succeeded
+}
+
+func (js *JobService) runJob(job *config.Job) bool {
 	ctx := js.jobCtx
 
 	run, err := js.startRun(ctx, job.Name, job.Slug)
@@ -425,7 +436,7 @@ func (js *JobService) startRun(ctx context.Context, jobName string, jobSlug stri
 	if err != nil {
 		return nil, err
 	}
-	js.Events.SendJobEvent(true, js.getLatestRun(ctx, &run), nil)
+	js.Events.SendJobEvent(false, js.getLatestRun(ctx, &run), nil)
 	return &run, nil
 }
 
@@ -439,7 +450,7 @@ func (js *JobService) endRun(ctx context.Context, run *jobs.Run) {
 		slog.Error(err.Error())
 		return
 	}
-	js.Events.SendJobEvent(true, js.getLatestRun(ctx, run), nil)
+	js.Events.SendJobEvent(js.IsIdle(), js.getLatestRun(ctx, run), nil)
 }
 
 func (js *JobService) writeLog(ctx context.Context, run *jobs.Run, severity Severity, message string) {

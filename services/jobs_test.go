@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -110,10 +112,13 @@ func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
 		jobCancel: cancel,
 	}
 
-	succeeded := js.ExecuteJobs([]config.Job{
+	succeeded, err := js.ExecuteJobs([]config.Job{
 		{Name: "ping ok", Slug: "ping-ok", Commands: []string{"echo hello"}},
 		{Name: "ping fail", Slug: "ping-fail", Commands: []string{"exit 1"}},
 	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
 	if succeeded {
 		t.Fatal("expected ExecuteJobs to report failure")
 	}
@@ -126,6 +131,124 @@ func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
 		if paths[i] != wantPath {
 			t.Fatalf("unexpected ping at %d: got %v want %v", i, paths, want)
 		}
+	}
+}
+
+func TestStartRunAndEndRun_PublishTruthfulIdleEvents(t *testing.T) {
+	queries := setupTestDB(t)
+
+	js := &JobService{Queries: queries, Events: events.New(func(string) {})}
+
+	statusEvents, stopSubscribe := events.SubscribeStatus(js.Events)
+	defer stopSubscribe()
+
+	run, err := js.startRun(context.Background(), "idle probe", "idle-probe")
+	if err != nil {
+		t.Fatalf("failed to start run: %v", err)
+	}
+
+	select {
+	case payload := <-statusEvents:
+		var info events.EventInfo
+		if err := json.Unmarshal(payload, &info); err != nil {
+			t.Fatalf("failed to parse event: %v", err)
+		}
+		if info.Idle {
+			t.Fatal("expected start event to report idle=false while the run is active")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no start event received")
+	}
+
+	run.StatusID = Finished.Int64()
+	js.endRun(context.Background(), run)
+
+	select {
+	case payload := <-statusEvents:
+		var info events.EventInfo
+		if err := json.Unmarshal(payload, &info); err != nil {
+			t.Fatalf("failed to parse event: %v", err)
+		}
+		if !info.Idle {
+			t.Fatal("expected end event to report idle=true once the run finished")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no end event received")
+	}
+}
+
+func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	loadJobsConfig(t, config.HealthCheck{})
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	if _, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+		JobName:   "busy job",
+		JobSlug:   "busy-job",
+		StatusID:  Running.Int64(),
+		StartTime: time.Now().UnixMilli(),
+	}); err != nil {
+		t.Fatalf("failed to create run: %v", err)
+	}
+	js.jobRunning = true
+
+	if !js.ExecuteJob(&config.Job{Name: "manual", Slug: "manual", Commands: []string{"echo hi"}}) {
+		t.Fatal("expected a manual run to execute even while another run is active")
+	}
+
+	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{JobSlug: "manual", Limit: 1})
+	if err != nil {
+		t.Fatalf("failed to get runs: %v", err)
+	}
+	if len(runs) == 0 || runs[0].StatusID != Finished.Int64() {
+		t.Fatalf("expected the manual run to finish, got %+v", runs)
+	}
+}
+
+func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	var mu sync.Mutex
+	var paths []string
+	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+	}))
+	defer ping.Close()
+
+	loadJobsConfig(t, config.HealthCheck{
+		Type:    http.MethodPost,
+		Start:   config.Url{Url: ping.URL + "/start"},
+		End:     config.Url{Url: ping.URL + "/end"},
+		Failure: config.Url{Url: ping.URL + "/failure"},
+	})
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	if js.ExecuteJob(&config.Job{Name: "fail", Slug: "fail", Commands: []string{"exit 1"}}) {
+		t.Fatal("expected the run to report failure")
+	}
+
+	want := []string{"/start", "/failure"}
+	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
+		t.Fatalf("unexpected pings: got %v want %v", paths, want)
 	}
 }
 
@@ -156,7 +279,11 @@ func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 		jobCancel: cancel,
 	}
 
-	if !js.ExecuteJobs([]config.Job{{Name: "ping ok", Slug: "ping-ok", Commands: []string{"echo hello"}}}) {
+	succeeded, err := js.ExecuteJobs([]config.Job{{Name: "ping ok", Slug: "ping-ok", Commands: []string{"echo hello"}}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
 		t.Fatal("expected ExecuteJobs to report success")
 	}
 
@@ -182,7 +309,9 @@ func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
 	js.jobMu.Unlock()
 
 	called := false
-	js.ExecuteJobs(nil)
+	if _, err := js.ExecuteJobs(nil); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("expected ErrRunActive when a run is active, got %v", err)
+	}
 	if called {
 		t.Fatal("expected ExecuteJobs to skip when job is already running")
 	}
@@ -476,7 +605,7 @@ func TestShutdown_CancelsRunningJobs(t *testing.T) {
 			execute := func() {
 				once.Do(func() {
 					defer close(jobDone)
-					js.ExecuteJobs([]config.Job{job})
+					_, _ = js.ExecuteJobs([]config.Job{job})
 				})
 			}
 			if scheduled {

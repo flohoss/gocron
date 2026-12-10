@@ -143,6 +143,7 @@ jobs:
           echo "attempt $n will timeout"
           sleep 5
         else
+          rm -f "$f"
           echo "attempt $n succeeded"
         fi
 

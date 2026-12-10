@@ -16,7 +16,7 @@ type JobService interface {
 	GetQueries() *jobs.Queries
 	GetHandler() echo.HandlerFunc
 	IsIdle() bool
-	ExecuteJobs(jobs []config.Job) bool
+	ExecuteJobs(jobs []config.Job) (bool, error)
 	ExecuteJob(job *config.Job) bool
 	ListJobs() []services.JobView
 	ListRuns(name string, limit int64) ([]services.RunView, error)
@@ -93,7 +93,9 @@ func (jh *JobHandler) executeJobsOperation() huma.Operation {
 }
 
 func (jh *JobHandler) executeJobsHandler(ctx context.Context, input *struct{}) (*struct{}, error) {
-	go jh.JobService.ExecuteJobs([]config.Job{})
+	if _, err := jh.JobService.ExecuteJobs([]config.Job{}); err != nil {
+		return nil, huma.Error409Conflict(err.Error())
+	}
 	return nil, nil
 }
 
@@ -116,7 +118,7 @@ func (jh *JobHandler) executeJobHandler(ctx context.Context, input *struct {
 	if job == nil {
 		return nil, huma.Error404NotFound("Job not found")
 	}
-	go jh.JobService.ExecuteJobs([]config.Job{*job})
+	go jh.JobService.ExecuteJob(job)
 	return nil, nil
 }
 

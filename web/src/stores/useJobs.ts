@@ -21,6 +21,7 @@ export const useJobs = createGlobalState(() => {
   const loadJobs = ref(false);
   const checked = ref<string[]>([]);
   const search = ref('');
+  const runError = ref<string | null>(null);
 
   const disabled = computed(() => loading.value || !idle.value);
   const currentJob = computed(() => {
@@ -148,6 +149,7 @@ export const useJobs = createGlobalState(() => {
     currentJob,
     checked,
     jobsUnchecked,
+    runError,
     parseEventInfo,
     fetchJobs,
     fetchJob,

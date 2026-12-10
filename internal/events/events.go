@@ -41,6 +41,11 @@ type CommandInfo struct {
 	Severity int    `json:"severity"`
 }
 
+func SubscribeStatus(e *Event) (<-chan []byte, func()) {
+	subscriber := e.subscribe(EventStatus)
+	return subscriber, func() { e.unsubscribe(EventStatus, subscriber) }
+}
+
 func New(onSubscribe func(streamID string)) *Event {
 	return &Event{
 		onSubscribe:  onSubscribe,
