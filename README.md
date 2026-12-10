@@ -214,11 +214,17 @@ Debian-only — on any other system, including non-Debian Linux hosts, installat
 
 ### Environment overrides (`GC_`)
 
-Any config value can be overridden via an environment variable with the `GC_` prefix. Dots become underscores and keys are uppercased.
+The YAML config file is the source of truth for instance setup — put your general configuration there. Environment variables with the `GC_` prefix are for the values you don't want to write into the file: secrets (like `auth.oidc.client_secret`), and container-specific overrides in orchestration setups. Dots become underscores and keys are uppercased.
 
 - `GC_LOG_LEVEL=debug` overrides `log_level`
 - `GC_SERVER_PORT=9000` overrides `server.port`
-- `GC_HEALTHCHECK_TYPE=GET` overrides `healthcheck.type`
+- `GC_AUTH_OIDC_CLIENT_SECRET=...` overrides `auth.oidc.client_secret`
+
+List values take comma-separated entries, e.g. `GC_SERVER_TRUSTED_PROXIES=10.0.0.0/8,192.168.0.0/16`.
+
+Every scalar setting supports its `GC_` override whether or not the key exists in the config file. Overrides are validated like the file: an invalid value (such as a malformed CIDR) aborts the start instead of being silently dropped.
+
+Not supported via environment: `jobs`, `job_defaults`, `terminal.allowed_commands`, `healthcheck.start/end/failure`, and `software` — these are complex values and belong in the config file.
 
 ### Running behind a proxy
 

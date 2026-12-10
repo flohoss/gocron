@@ -139,6 +139,46 @@ type OIDCSettings struct {
 	CookieSecure bool          `mapstructure:"cookie_secure"`
 }
 
+// envBoundKeys lists every scalar config leaf bound to its GC_ environment
+// override. BindEnv makes the override work regardless of whether the key is
+// present in the config file; complex values (jobs, dives, maps) can only come
+// from the file.
+var envBoundKeys = []string{
+	"log_level",
+	"delete_runs_after_days",
+
+	"db.location",
+	"db.name",
+
+	"server.address",
+	"server.port",
+	"server.app_url",
+	"server.trusted_proxies",
+	"server.cors.allow_origins",
+	"server.rate_limit.enabled",
+	"server.rate_limit.rate",
+	"server.rate_limit.burst",
+
+	"healthcheck.type",
+	"healthcheck.authorization",
+	"healthcheck.start.url",
+	"healthcheck.end.url",
+	"healthcheck.failure.url",
+
+	"job_defaults.cron",
+	"job_defaults.timeout",
+	"job_defaults.retries",
+
+	"terminal.allow_all_commands",
+
+	"auth.oidc.enabled",
+	"auth.oidc.issuer_url",
+	"auth.oidc.client_id",
+	"auth.oidc.client_secret",
+	"auth.oidc.session_ttl",
+	"auth.oidc.cookie_secure",
+}
+
 func slugifyJobName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -182,6 +222,10 @@ func New(configFilePath string) {
 	viper.SetDefault("server.port", 8156)
 	viper.SetDefault("server.rate_limit.rate", 20)
 
+	for _, key := range envBoundKeys {
+		_ = viper.BindEnv(key)
+	}
+
 	viper.SetConfigFile(configFile)
 	viper.SetEnvPrefix("GC")
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -216,6 +260,7 @@ func ValidateAndLoadConfig(v *viper.Viper) error {
 	var tempCfg GlobalConfig
 	decodeHook := mapstructure.ComposeDecodeHookFunc(
 		mapstructure.StringToTimeDurationHookFunc(),
+		mapstructure.StringToSliceHookFunc(","),
 		timeLocationDecodeHookFunc(),
 		mapstructure.TextUnmarshallerHookFunc(),
 	)

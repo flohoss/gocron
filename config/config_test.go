@@ -922,6 +922,94 @@ func TestValidateAndLoadConfig_RejectsInvalidTrustedProxyCIDR(t *testing.T) {
 	}
 }
 
+func TestValidateAndLoadConfig_SplitsStringEnvOverrideForTrustedProxies(t *testing.T) {
+	t.Setenv("GC_SERVER_TRUSTED_PROXIES", "10.0.0.0/8,192.168.0.0/16")
+
+	v := bindEnvKeys(baseConfig())
+
+	if err := ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	proxies := GetTrustedProxies()
+	if len(proxies) != 2 || proxies[0] != "10.0.0.0/8" || proxies[1] != "192.168.0.0/16" {
+		t.Fatalf("expected split trusted proxies, got %v", proxies)
+	}
+}
+
+func TestValidateAndLoadConfig_SplitsStringEnvOverrideForCORSOrigins(t *testing.T) {
+	t.Setenv("GC_SERVER_CORS_ALLOW_ORIGINS", "https://a.example.com,https://b.example.com")
+
+	v := bindEnvKeys(baseConfig())
+
+	if err := ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	origins := GetCORSSettings().AllowOrigins
+	if len(origins) != 2 || origins[1] != "https://b.example.com" {
+		t.Fatalf("expected split cors origins, got %v", origins)
+	}
+}
+
+func TestValidateAndLoadConfig_EmptyStringEnvOverrideYieldsEmptyList(t *testing.T) {
+	t.Setenv("GC_SERVER_TRUSTED_PROXIES", "")
+
+	v := bindEnvKeys(baseConfig())
+
+	if err := ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	if got := GetTrustedProxies(); len(got) != 0 {
+		t.Fatalf("expected empty effective trusted proxies, got %v", got)
+	}
+}
+
+// bindEnvKeys mirrors the env wiring from New so override tests can exercise
+// ValidateAndLoadConfig without a config file.
+func bindEnvKeys(v *viper.Viper) *viper.Viper {
+	for _, key := range envBoundKeys {
+		_ = v.BindEnv(key)
+	}
+	v.AutomaticEnv()
+	v.SetEnvPrefix("GC")
+	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	return v
+}
+
+// BindEnv must make overrides work for keys the config file never mentions,
+// not only for keys backed by SetDefault.
+func TestValidateAndLoadConfig_AppliesEnvOverridesWithoutFileKeys(t *testing.T) {
+	t.Setenv("GC_LOG_LEVEL", "debug")
+	t.Setenv("GC_DELETE_RUNS_AFTER_DAYS", "3")
+	t.Setenv("GC_SERVER_APP_URL", "https://x.example.com")
+	t.Setenv("GC_HEALTHCHECK_TYPE", "GET")
+	t.Setenv("GC_AUTH_OIDC_CLIENT_SECRET", "injected-secret")
+
+	v := bindEnvKeys(baseConfig())
+
+	if err := ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	if got := GetLogLevel(); got != slog.LevelDebug {
+		t.Fatalf("expected debug log level, got %v", got)
+	}
+	if got := GetDeleteRunsAfterDays(); got != 3 {
+		t.Fatalf("expected 3 delete runs days, got %v", got)
+	}
+	if got := GetAppUrl(); got != "https://x.example.com" {
+		t.Fatalf("expected app url override, got %q", got)
+	}
+	if got := GetHealthcheck().Type; got != "GET" {
+		t.Fatalf("expected healthcheck type override, got %q", got)
+	}
+	if got := GetAuth().OIDC.ClientSecret; got != "injected-secret" {
+		t.Fatalf("expected client secret override, got %q", got)
+	}
+}
+
 // Enabling the rate limiter without a positive rate would create a limiter that
 // blocks everything, so it must be rejected rather than silently misbehaving.
 func TestValidateAndLoadConfig_RejectsEnabledRateLimitWithoutRate(t *testing.T) {
