@@ -67,7 +67,7 @@ func main() {
 
 	js.SetEvents(events.New(func(streamID string) {
 		if streamID == events.EventStatus {
-			js.Events.SendJobEvent(js.IsIdle(), nil, nil)
+			js.Events.SendJobEvent(js.CanStartRun(), nil, nil)
 		}
 	}))
 	jh := handlers.NewJobHandler(js)

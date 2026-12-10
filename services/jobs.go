@@ -138,7 +138,7 @@ func (js *JobService) setupViperWatcher() {
 			}
 
 			js.setupJobs()
-			js.Events.SendJobEvent(js.IsIdle(), nil, js.ListJobs())
+			js.Events.SendJobEvent(js.CanStartRun(), nil, js.ListJobs())
 
 			slog.Info("Configuration reloaded",
 				"jobs", len(config.GetJobs()),
@@ -180,6 +180,18 @@ func (js *JobService) GetHandler() echo.HandlerFunc {
 func (js *JobService) IsIdle() bool {
 	res, _ := js.Queries.IsIdle(context.Background())
 	return res == 1
+}
+
+func (js *JobService) CanStartRun() bool {
+	js.jobMu.Lock()
+	defer js.jobMu.Unlock()
+	return !js.jobRunning && js.IsIdle()
+}
+
+func (js *JobService) sendRunState() {
+	if js.Events != nil {
+		js.Events.SendJobEvent(js.CanStartRun(), nil, nil)
+	}
 }
 
 func (js *JobService) Shutdown() {
@@ -224,7 +236,9 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 		js.jobMu.Lock()
 		js.jobRunning = false
 		js.jobMu.Unlock()
+		js.sendRunState()
 	}()
+	js.sendRunState()
 
 	if len(jobs) == 0 {
 		jobs = config.GetJobs()
@@ -450,7 +464,7 @@ func (js *JobService) endRun(ctx context.Context, run *jobs.Run) {
 		slog.Error(err.Error())
 		return
 	}
-	js.Events.SendJobEvent(js.IsIdle(), js.getLatestRun(ctx, run), nil)
+	js.Events.SendJobEvent(js.CanStartRun(), js.getLatestRun(ctx, run), nil)
 }
 
 func (js *JobService) writeLog(ctx context.Context, run *jobs.Run, severity Severity, message string) {

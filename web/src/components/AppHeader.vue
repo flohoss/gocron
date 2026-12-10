@@ -6,15 +6,15 @@ import { useAuth } from '../stores/useAuth';
 import { useJobs } from '../stores/useJobs';
 import JobSelectModal from './utils/JobSelectModal.vue';
 
-const { disabled, loading, currentJob, checked, jobsUnchecked, runError } = useJobs();
+const { disabled, loading, currentJob, checked, jobsUnchecked } = useJobs();
 const { authEnabled, logout } = useAuth();
 const router = useRouter();
 
 const run = async () => {
-  runError.value = null;
-  const result = currentJob.value === null ? await postJobs() : await postJob({ path: { name: currentJob.value.name } });
-  if (result.error) {
-    runError.value = result.error.detail ?? 'Could not start the run';
+  if (currentJob.value === null) {
+    await postJobs();
+  } else {
+    await postJob({ path: { name: currentJob.value.name } });
   }
 };
 
@@ -87,8 +87,4 @@ const showExtraButtons = computed(() => currentJob.value === null);
     <JobSelectModal />
   </header>
 
-  <div v-if="runError" role="alert" class="alert alert-error" data-test-id="run-error">
-    <span class="icon-[fa7-solid--circle-exclamation] size-4"></span>
-    <span>{{ runError }}</span>
-  </div>
 </template>

@@ -252,6 +252,61 @@ func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 	}
 }
 
+func TestExecuteJobs_SendsBusyStateForWholeBatch(t *testing.T) {
+	queries := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	loadJobsConfig(t, config.HealthCheck{})
+
+	js := &JobService{
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	statusEvents, stopSubscribe := events.SubscribeStatus(js.Events)
+	defer stopSubscribe()
+
+	if _, err := js.ExecuteJobs([]config.Job{
+		{Name: "batch one", Slug: "batch-one", Commands: []string{"echo one"}},
+		{Name: "batch two", Slug: "batch-two", Commands: []string{"echo two"}},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	var idles []bool
+	for {
+		var received bool
+		select {
+		case payload := <-statusEvents:
+			var info events.EventInfo
+			if err := json.Unmarshal(payload, &info); err != nil {
+				t.Fatalf("failed to parse event: %v", err)
+			}
+			idles = append(idles, info.Idle)
+			received = true
+		default:
+		}
+		if !received {
+			break
+		}
+	}
+
+	if len(idles) == 0 {
+		t.Fatal("expected status events for the batch")
+	}
+	for i, idle := range idles[:len(idles)-1] {
+		if idle {
+			t.Fatalf("event %d of %d reported idle=true mid-batch: %v", i, len(idles), idles)
+		}
+	}
+	if !idles[len(idles)-1] {
+		t.Fatalf("expected the final event to report idle=true: %v", idles)
+	}
+}
+
 func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
