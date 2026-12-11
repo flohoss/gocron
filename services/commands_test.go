@@ -103,7 +103,7 @@ func loadEnvTestJob(t *testing.T) {
 	}
 }
 
-func TestJobEnviron_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
+func TestJobEnvironment_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
 	loadEnvTestJob(t)
 	job := config.GetJobByName("env-execute-job")
 	if job == nil {
@@ -112,7 +112,7 @@ func TestJobEnviron_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
 
 	t.Setenv("EXISTING_VAR", "original")
 
-	env := jobEnviron(config.GetEnvsForJob(job))
+	env := jobEnvironment(config.GetEnvsForJob(job))
 
 	joined := map[string]string{}
 	for _, entry := range env {
@@ -180,5 +180,34 @@ func TestExecuteCommand_UnknownJobLogsErrorWithoutExecuting(t *testing.T) {
 
 	if _, stillSet := os.LookupEnv("EXECUTE_TEST_VALUE"); stillSet {
 		t.Fatal("expected no job env to be set for an unknown job")
+	}
+}
+
+func TestEnvironLookup(t *testing.T) {
+	t.Setenv("FROM_PROCESS", "process-value")
+	t.Setenv("OVERRIDE", "process-value")
+
+	env := []string{
+		"FROM_JOB=job-value",
+		"OVERRIDE=job-first",
+		"OVERRIDE=job-last",
+	}
+	lookup := environLookup(env)
+	if value, _ := lookup("FROM_JOB"); value != "job-value" {
+		t.Fatalf("expected job env value, got %q", value)
+	}
+	if value, _ := lookup("OVERRIDE"); value != "job-last" {
+		t.Fatalf("expected last job env entry to win, got %q", value)
+	}
+	if value, _ := lookup("FROM_PROCESS"); value != "process-value" {
+		t.Fatalf("expected process env fallback, got %q", value)
+	}
+	if value, ok := lookup("MISSING"); ok {
+		t.Fatalf("expected unknown key to be missing, got %q", value)
+	}
+
+	processLookup := environLookup(nil)
+	if value, _ := processLookup("OVERRIDE"); value != "process-value" {
+		t.Fatalf("expected nil env to fall back to process env, got %q", value)
 	}
 }

@@ -280,7 +280,7 @@ func (js *JobService) runJob(job *config.Job) bool {
 	}
 
 	envs := config.GetEnvsForJob(job)
-	env := jobEnviron(envs)
+	env := jobEnvironment(envs)
 
 	js.writeLog(ctx, run, Debug, envKeysMessage(envs.Order))
 
@@ -328,22 +328,6 @@ func (js *JobService) runJob(job *config.Job) bool {
 
 	js.endRun(ctx, run)
 	return succeeded
-}
-
-func jobEnviron(envs config.OrderedEnvs) []string {
-	values := make(map[string]string, len(envs.Order))
-	lookup := func(key string) string {
-		if value, ok := values[key]; ok {
-			return value
-		}
-		return os.Getenv(key)
-	}
-	env := os.Environ()
-	for _, key := range envs.Order {
-		values[key] = os.Expand(envs.Data[key], lookup)
-		env = append(env, key+"="+values[key])
-	}
-	return env
 }
 
 func (js *JobService) ListJobs() []JobView {

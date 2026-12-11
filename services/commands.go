@@ -43,7 +43,7 @@ func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
 
 	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(envs.Order))
 	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command %q with job %s", cmdString, job.Name))
-	out, err := executeWithEnv(cmdString, config.GetTerminalSettings(), jobEnviron(envs))
+	out, err := executeWithEnv(cmdString, config.GetTerminalSettings(), jobEnvironment(envs))
 	if err != nil {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 	}
