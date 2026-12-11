@@ -217,3 +217,19 @@ jobs:
         value: 'nightly'
     commands:
       - echo "file=${BACKUP_NAME}-$(echo 2026)"
+
+  - name: 'E2E Terminal Expansion'
+    disable_cron: true
+    envs:
+      - key: TZ
+        value: 'job-tz'
+      - key: TERMINAL_TARGET
+        value: 'pcloud'
+      - key: TERMINAL_PATH
+        value: '${TERMINAL_TARGET}/home-assistant'
+      - key: TERMINAL_CMD
+        value: 'echo'
+      - key: TERMINAL_DISALLOWED
+        value: 'whoami'
+    commands:
+      - echo path=${TERMINAL_PATH} tz=${TZ}

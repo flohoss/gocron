@@ -11,6 +11,19 @@ describe('Terminal job environments', () => {
     cy.contains('code', '99', { timeout: 15000 }).should('exist');
   });
 
+  it('should expand command arguments with the selected job environment', () => {
+    cy.visit('/commands');
+
+    // The allow-list path runs without a shell, so argument-position
+    // variables only resolve when the backend expands them before launch;
+    // sleep=99 proves ${SLEEP_TIME} was expanded against the job env
+    // (99) rather than treated as a literal string.
+    cy.get('[data-test-id="env-select"]').select('E2E Job Env Overrides Default');
+    cy.get('input[placeholder="Command"]').type('echo sleep=${SLEEP_TIME}', { parseSpecialCharSequences: false }).type('{enter}');
+
+    cy.contains('code', 'sleep=99', { timeout: 15000 }).should('exist');
+  });
+
   it('should execute without envs when no job is selected', () => {
     cy.visit('/commands');
 

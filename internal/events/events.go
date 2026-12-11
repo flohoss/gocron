@@ -46,6 +46,11 @@ func SubscribeStatus(e *Event) (<-chan []byte, func()) {
 	return subscriber, func() { e.unsubscribe(EventStatus, subscriber) }
 }
 
+func SubscribeCommand(e *Event) (<-chan []byte, func()) {
+	subscriber := e.subscribe(CommandEvent)
+	return subscriber, func() { e.unsubscribe(CommandEvent, subscriber) }
+}
+
 func New(onSubscribe func(streamID string)) *Event {
 	return &Event{
 		onSubscribe:  onSubscribe,
