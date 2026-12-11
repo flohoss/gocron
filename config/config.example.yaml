@@ -22,10 +22,17 @@ software:
 
 # Terminal configuration
 terminal:
-  # When true, any command will be allowed and allowed_commands is ignored
+  # When true, any command will be allowed and allowed_commands is ignored.
+  # Commands then run through a shell (sh -c), so ${VAR} expansion, pipes and
+  # command substitution work.
   allow_all_commands: false
 
   # Be careful: every entry allows a command to be executed from the UI.
+  # Commands run directly without a shell; ${VAR} and $VAR in the command are
+  # expanded from the selected job's environment or the gocron process
+  # environment before the allow-list check. Quoting is honored when
+  # splitting arguments. Pipes and command substitution only work through an
+  # allow-listed sh entry or with allow_all_commands.
   allowed_commands:
     cat:
       args:
