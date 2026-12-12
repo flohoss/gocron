@@ -79,6 +79,9 @@ func TestExpandEnvStrings_ExpandsMapWithAnyValues(t *testing.T) {
 
 	ExpandEnvStrings(&v)
 
+	if v["str"] != "resolved" {
+		t.Errorf("string map value = %q, want %q", v["str"], "resolved")
+	}
 	if v["num"] != 42 {
 		t.Fatalf("unexpected num: %v", v["num"])
 	}
