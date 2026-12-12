@@ -30,11 +30,14 @@ func ExpandEnvStrings(v any) {
 	case reflect.Map:
 		for _, key := range rv.MapKeys() {
 			val := rv.MapIndex(key)
+			if val.Kind() == reflect.Interface {
+				val = val.Elem()
+			}
 
 			switch val.Kind() {
 			case reflect.String:
 				newVal := os.ExpandEnv(val.String())
-				rv.SetMapIndex(key, reflect.ValueOf(newVal))
+				rv.SetMapIndex(key, reflect.ValueOf(newVal).Convert(val.Type()))
 			case reflect.Ptr, reflect.Struct, reflect.Map, reflect.Slice:
 				if val.CanAddr() {
 					ExpandEnvStrings(val.Addr().Interface())
