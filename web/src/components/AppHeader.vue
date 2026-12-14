@@ -71,9 +71,10 @@ const showExtraButtons = computed(() => currentJob.value === null);
             <span class="icon-[fa7-solid--list-check] size-4"></span>
           </button>
         </div>
-        <div class="tooltip" :data-tip="playLabel" data-test-id="run-button">
+        <div class="tooltip" :data-tip="playLabel">
           <button
             @click="run"
+            data-test-id="run-button"
             class="btn px-[0.6rem] btn-soft"
             :disabled="disabled || checked.length === 0"
             :class="showExtraButtons ? 'join-item rounded-r-full' : 'btn-circle'"

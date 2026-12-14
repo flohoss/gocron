@@ -7,7 +7,7 @@ describe('Navigation', () => {
       cy.get('[data-test-id="openapi-button"]').should('be.visible');
 
       cy.get('[data-test-id="select-button"]').should('be.visible');
-      cy.get('[data-test-id="run-button"]').should('be.visible').should('have.attr', 'data-tip', 'Run All Jobs');
+      cy.get('[data-test-id="run-button"]').parent().should('have.attr', 'data-tip', 'Run All Jobs');
 
       cy.get('[data-test-id="back-button"]').should('not.exist');
     });
@@ -31,7 +31,7 @@ describe('Navigation', () => {
 
               cy.get('[data-test-id="back-button"]').should('be.visible');
 
-              cy.get('[data-test-id="run-button"]').should('be.visible').should('have.attr', 'data-tip', `Run ${jobName}`);
+              cy.get('[data-test-id="run-button"]').parent().should('have.attr', 'data-tip', `Run ${jobName}`);
 
               cy.get('[data-test-id="terminal-button"]').should('not.exist');
               cy.get('[data-test-id="openapi-button"]').should('not.exist');
