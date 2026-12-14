@@ -18,7 +18,7 @@ type JobService interface {
 	IsIdle() bool
 	ExecuteJobs(jobs []config.Job) (bool, error)
 	ExecuteJob(job *config.Job) bool
-	ListJobs() []services.JobView
+	ListJobs() ([]services.JobView, error)
 	ListRuns(name string, limit int64) ([]services.RunView, error)
 }
 
@@ -49,7 +49,10 @@ type Jobs struct {
 }
 
 func (jh *JobHandler) listJobsHandler(ctx context.Context, input *struct{}) (*Jobs, error) {
-	jobs := jh.JobService.ListJobs()
+	jobs, err := jh.JobService.ListJobs()
+	if err != nil {
+		return nil, huma.Error503ServiceUnavailable("Could not load jobs")
+	}
 	return &Jobs{Body: jobs}, nil
 }
 

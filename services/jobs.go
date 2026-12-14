@@ -138,7 +138,12 @@ func (js *JobService) setupViperWatcher() {
 			}
 
 			js.setupJobs()
-			js.Events.SendJobEvent(js.CanStartRun(), nil, js.ListJobs())
+			jobs, err := js.ListJobs()
+			if err != nil {
+				slog.Error("Failed to list jobs after config reload", "error", err)
+				return
+			}
+			js.Events.SendJobEvent(js.CanStartRun(), nil, jobs)
 
 			slog.Info("Configuration reloaded",
 				"jobs", len(config.GetJobs()),
@@ -330,13 +335,12 @@ func (js *JobService) runJob(job *config.Job) bool {
 	return succeeded
 }
 
-func (js *JobService) ListJobs() []JobView {
+func (js *JobService) ListJobs() ([]JobView, error) {
 	jobs := config.GetJobs()
 
 	runs, err := js.Queries.GetThreeRunsPerJobName(context.Background())
 	if err != nil {
-		slog.Error(err.Error())
-		return []JobView{}
+		return nil, err
 	}
 
 	runsByJob := make(map[string][]RunView)
@@ -372,7 +376,7 @@ func (js *JobService) ListJobs() []JobView {
 		})
 	}
 
-	return result
+	return result, nil
 }
 
 func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {

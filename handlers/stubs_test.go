@@ -27,7 +27,7 @@ func (s *stubJobService) ExecuteJobs([]config.Job) (bool, error) { return true, 
 
 func (s *stubJobService) ExecuteJob(*config.Job) bool { return true }
 
-func (s *stubJobService) ListJobs() []services.JobView { return nil }
+func (s *stubJobService) ListJobs() ([]services.JobView, error) { return nil, nil }
 
 func (s *stubJobService) ListRuns(string, int64) ([]services.RunView, error) { return nil, nil }
 

@@ -886,3 +886,23 @@ func TestGetDBLocation_RelativePath(t *testing.T) {
 		t.Fatalf("expected db name test.db, got %s", name)
 	}
 }
+
+func TestListJobs_PropagatesDatabaseError(t *testing.T) {
+	// An empty list clears the SPA's job list, so a failed read must not look
+	// like "no jobs".
+	setupSQLiteTestConfig(t, t.TempDir(), "closed.sqlite")
+	db := openTestSQLite(t)
+
+	js := &JobService{DB: db, Queries: jobs.New(db), jobCtx: context.Background(), jobCancel: func() {}}
+	if err := db.Close(); err != nil {
+		t.Fatalf("failed to close database: %v", err)
+	}
+
+	jobs, err := js.ListJobs()
+	if err == nil {
+		t.Fatal("expected an error when the database is unavailable")
+	}
+	if jobs != nil {
+		t.Fatalf("expected no jobs alongside the error, got %d", len(jobs))
+	}
+}
