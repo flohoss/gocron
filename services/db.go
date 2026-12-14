@@ -17,6 +17,9 @@ var ddl string
 
 const schemaVersion int64 = 1
 
+// WAL keeps reads from blocking behind a running job's writes.
+const sqliteDSN = "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+
 func setupSQLite() (*sql.DB, error) {
 	ctx := context.Background()
 
@@ -31,23 +34,26 @@ func setupSQLite() (*sql.DB, error) {
 		return nil, err
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", dbPath+sqliteDSN)
 	if err != nil {
 		return nil, err
 	}
+
+	enableWriteAheadLog(ctx, db)
 
 	if _, err := db.ExecContext(ctx, ddl); err != nil {
 		slog.Warn("Failed to apply DDL, purging database and retrying", "path", dbPath, "error", err)
 		if err := db.Close(); err != nil {
 			return nil, err
 		}
-		if err := os.Remove(dbPath); err != nil {
+		if err := removeDatabase(dbPath); err != nil {
 			return nil, err
 		}
-		db, err = sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+		db, err = sql.Open("sqlite", dbPath+sqliteDSN)
 		if err != nil {
 			return nil, err
 		}
+		enableWriteAheadLog(ctx, db)
 		if _, err := db.ExecContext(ctx, ddl); err != nil {
 			return nil, err
 		}
@@ -60,6 +66,13 @@ func setupSQLite() (*sql.DB, error) {
 	return db, nil
 }
 
+func enableWriteAheadLog(ctx context.Context, db *sql.DB) {
+	// WAL needs shared memory, which some network filesystems cannot provide.
+	if _, err := db.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+		slog.Warn("Failed to enable WAL journal mode, falling back to the rollback journal", "error", err)
+	}
+}
+
 func purgeIfOutdated(ctx context.Context, dbPath string) error {
 	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
 		return nil
@@ -67,7 +80,7 @@ func purgeIfOutdated(ctx context.Context, dbPath string) error {
 		return err
 	}
 
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", dbPath+sqliteDSN)
 	if err != nil {
 		return err
 	}
@@ -83,5 +96,14 @@ func purgeIfOutdated(ctx context.Context, dbPath string) error {
 	} else {
 		slog.Warn("Database schema is outdated, purging existing data", "path", dbPath, "version", version)
 	}
-	return os.Remove(dbPath)
+	return removeDatabase(dbPath)
+}
+
+func removeDatabase(dbPath string) error {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(dbPath + suffix); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

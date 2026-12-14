@@ -844,16 +844,20 @@ func TestDeleteObsoleteRuns(t *testing.T) {
 	}
 }
 
-func TestSetupSQLite_CreatesDatabase(t *testing.T) {
+func TestSetupSQLite_CreatesDatabaseInWriteAheadLogMode(t *testing.T) {
 	dbPath := setupSQLiteTestConfig(t, t.TempDir(), "created.sqlite")
 	db := openTestSQLite(t)
 
-	if db == nil {
-		t.Fatal("expected a non-nil database")
-	}
-
 	if _, err := os.Stat(dbPath); err != nil {
 		t.Fatalf("expected database file at %s: %v", dbPath, err)
+	}
+
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		t.Fatalf("failed to read journal mode: %v", err)
+	}
+	if mode != "wal" {
+		t.Fatalf("expected WAL journal mode so readers do not block writers, got %q", mode)
 	}
 }
 
@@ -904,5 +908,28 @@ func TestListJobs_PropagatesDatabaseError(t *testing.T) {
 	}
 	if jobs != nil {
 		t.Fatalf("expected no jobs alongside the error, got %d", len(jobs))
+	}
+}
+
+func TestPurgeIfOutdated_RemovesWriteAheadLogSideFiles(t *testing.T) {
+	// Purging has to remove the WAL side files too, or the recreated database
+	// inherits stale pages.
+	tmpDir := t.TempDir()
+	config.SetConfigFilePath(filepath.Join(tmpDir, "config.yaml"))
+	dbPath := setupSQLiteTestConfig(t, tmpDir, "purge.sqlite")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.WriteFile(dbPath+suffix, []byte("stale"), 0o644); err != nil {
+			t.Fatalf("failed to create %s: %v", dbPath+suffix, err)
+		}
+	}
+
+	if err := purgeIfOutdated(context.Background(), dbPath); err != nil {
+		t.Fatalf("failed to purge outdated database: %v", err)
+	}
+
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be removed, got err %v", dbPath+suffix, err)
+		}
 	}
 }
