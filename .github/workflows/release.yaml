@@ -159,7 +159,13 @@ jobs:
           BASE_REF="${LAST_TAG:-$(git rev-list --max-parents=0 HEAD)}"
           ENDPOINT="/repos/${{ github.repository }}/compare/${BASE_REF}...HEAD"
 
-          gh api "$ENDPOINT" --jq '.commits[]? | "- \(.commit.message | split("\n")[0]) ([\(.sha[0:7])](https://github.com/${{ github.repository }}/commit/\(.sha))) by @\(.author.login // .commit.author.name)"' > /tmp/commits.txt || exit 1
+          gh api "$ENDPOINT" --jq '
+            .commits[]?
+            | (.commit.message | split("\n")[0]) as $subject
+            | select($subject | test("\\[skip ci\\]"; "i") | not)
+            | select($subject | startswith("Merge pull request") | not)
+            | "- \($subject) ([\(.sha[0:7])](https://github.com/${{ github.repository }}/commit/\(.sha))) by @\(.author.login // .commit.author.name)"
+          ' > /tmp/commits.txt || exit 1
 
           echo "COMMITS<<EOF" >> $GITHUB_ENV
           cat /tmp/commits.txt >> $GITHUB_ENV
