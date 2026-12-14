@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -372,17 +373,15 @@ func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
 	}
 }
 
-func setupTestDB(t *testing.T) *jobs.Queries {
+func setupSQLiteTestConfig(t *testing.T, dir, name string) string {
 	t.Helper()
-
-	tmpDir := t.TempDir()
 
 	v := viper.New()
 	v.Set("log_level", "info")
 	v.Set("time_zone", "UTC")
 	v.Set("delete_runs_after_days", 0)
-	v.Set("db.location", tmpDir)
-	v.Set("db.name", "test.sqlite")
+	v.Set("db.location", dir)
+	v.Set("db.name", name)
 	v.Set("server.address", "127.0.0.1")
 	v.Set("server.port", 8156)
 	v.Set("terminal.allow_all_commands", true)
@@ -391,16 +390,28 @@ func setupTestDB(t *testing.T) *jobs.Queries {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
+	return filepath.Join(dir, name)
+}
+
+func openTestSQLite(t *testing.T) *sql.DB {
+	t.Helper()
+
 	db, err := setupSQLite()
 	if err != nil {
 		t.Fatalf("failed to setup SQLite: %v", err)
 	}
+	t.Cleanup(func() { db.Close() })
 
+	return db
+}
+
+func setupTestDB(t *testing.T) *jobs.Queries {
+	t.Helper()
+
+	setupSQLiteTestConfig(t, t.TempDir(), "test.sqlite")
+	db := openTestSQLite(t)
 	queries := jobs.New(db)
-	t.Cleanup(func() {
-		queries.StopRunning(context.Background())
-		db.Close()
-	})
+	t.Cleanup(func() { queries.StopRunning(context.Background()) })
 
 	return queries
 }
@@ -834,33 +845,13 @@ func TestDeleteObsoleteRuns(t *testing.T) {
 }
 
 func TestSetupSQLite_CreatesDatabase(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	v := viper.New()
-	v.Set("log_level", "info")
-	v.Set("time_zone", "UTC")
-	v.Set("delete_runs_after_days", 0)
-	v.Set("db.location", tmpDir)
-	v.Set("db.name", "created.sqlite")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("terminal.allow_all_commands", true)
-
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to load config: %v", err)
-	}
-
-	db, err := setupSQLite()
-	if err != nil {
-		t.Fatalf("failed to setup SQLite: %v", err)
-	}
-	defer db.Close()
+	dbPath := setupSQLiteTestConfig(t, t.TempDir(), "created.sqlite")
+	db := openTestSQLite(t)
 
 	if db == nil {
 		t.Fatal("expected a non-nil database")
 	}
 
-	dbPath := filepath.Join(tmpDir, "created.sqlite")
 	if _, err := os.Stat(dbPath); err != nil {
 		t.Fatalf("expected database file at %s: %v", dbPath, err)
 	}
