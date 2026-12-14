@@ -80,7 +80,7 @@ const showExtraButtons = computed(() => currentJob.value === null);
             :class="showExtraButtons ? 'join-item rounded-r-full' : 'btn-circle'"
           >
             <span v-if="!disabled || loading" class="icon-[fa7-solid--play] size-4"></span>
-            <span v-else class="loading loading-spinner w-[1.2rem]"></span>
+            <span v-else class="loading loading-spinner size-4"></span>
           </button>
         </div>
       </div>
