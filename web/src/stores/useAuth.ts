@@ -1,7 +1,9 @@
-import { createGlobalState } from '@vueuse/core';
+import { createGlobalState, promiseTimeout } from '@vueuse/core';
 import { computed, ref } from 'vue';
 import { getAuthMe, postAuthLogout } from '../client/sdk.gen';
 import type { CurrentUserBody } from '../client/types.gen';
+
+const AUTH_RETRY_DELAYS_MS = [200, 500, 1000];
 
 export const useAuth = createGlobalState(() => {
   const user = ref<CurrentUserBody | null>(null);
@@ -15,19 +17,32 @@ export const useAuth = createGlobalState(() => {
 
   const canUseApp = computed(() => ready.value && (!authEnabled.value || authenticated.value));
 
+  async function requestCurrentUser(): Promise<CurrentUserBody | null> {
+    const response = await getAuthMe();
+    if (response.error || !response.data) return null;
+    return response.data;
+  }
+
   function fetchCurrentUser(): Promise<void> {
     loading ??= (async () => {
-      try {
-        const response = await getAuthMe();
-        if (response.error || !response.data) throw new Error('me request failed');
-        user.value = response.data;
-      } catch {
-        user.value = null;
-        unavailable.value = true;
-      } finally {
-        ready.value = true;
+      for (const delay of [0, ...AUTH_RETRY_DELAYS_MS]) {
+        if (delay > 0) await promiseTimeout(delay);
+        try {
+          const currentUser = await requestCurrentUser();
+          if (currentUser) {
+            user.value = currentUser;
+            return;
+          }
+        } catch {
+          // A refused connection usually means the server is still starting.
+        }
       }
-    })();
+
+      user.value = null;
+      unavailable.value = true;
+    })().finally(() => {
+      ready.value = true;
+    });
 
     return loading;
   }
