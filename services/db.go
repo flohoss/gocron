@@ -53,12 +53,6 @@ func setupSQLite() (*sql.DB, error) {
 		}
 	}
 
-	// Sessions moved into gosso's sso_sessions table; the old table is dead weight
-	// that a version-1 database still carries.
-	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS sessions`); err != nil {
-		return nil, err
-	}
-
 	if err := jobs.New(db).SetSchemaVersion(ctx, schemaVersion); err != nil {
 		return nil, err
 	}
