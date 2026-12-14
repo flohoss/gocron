@@ -7,7 +7,7 @@ describe('Navigation', () => {
       cy.get('[data-test-id="openapi-button"]').should('be.visible');
 
       cy.get('[data-test-id="select-button"]').should('be.visible');
-      cy.get('[data-test-id="run-button"]').parent().should('have.attr', 'data-tip', 'Run All Jobs');
+      cy.get('[data-test-id="run-button"]').should('be.visible').should('have.attr', 'title', 'Run All Jobs');
 
       cy.get('[data-test-id="back-button"]').should('not.exist');
     });
@@ -31,7 +31,7 @@ describe('Navigation', () => {
 
               cy.get('[data-test-id="back-button"]').should('be.visible');
 
-              cy.get('[data-test-id="run-button"]').parent().should('have.attr', 'data-tip', `Run ${jobName}`);
+              cy.get('[data-test-id="run-button"]').should('be.visible').should('have.attr', 'title', `Run ${jobName}`);
 
               cy.get('[data-test-id="terminal-button"]').should('not.exist');
               cy.get('[data-test-id="openapi-button"]').should('not.exist');
@@ -59,13 +59,13 @@ describe('Navigation', () => {
   it('should expose the openapi docs link', () => {
     cy.visit('/');
 
-    cy.get('[data-test-id="openapi-button"] a').should('have.attr', 'href', '/api/docs');
+    cy.get('[data-test-id="openapi-button"]').should('have.attr', 'href', '/api/docs');
   });
 
   it('should open and close the select jobs modal', () => {
     cy.visit('/');
 
-    cy.get('[data-test-id="select-button"] button').click();
+    cy.get('[data-test-id="select-button"]').click();
     cy.get('#selectModal').should('have.attr', 'open');
     cy.contains('h3', 'Select Jobs').should('be.visible');
     cy.get('input[type="search"]').should('be.visible').type('job');

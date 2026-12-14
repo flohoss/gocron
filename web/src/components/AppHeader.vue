@@ -33,27 +33,19 @@ const showExtraButtons = computed(() => currentJob.value === null);
 <template>
   <header class="mx-auto mb-4 md:mb-10 relative max-w-3xl flex justify-center">
     <div class="absolute top-1/2 -translate-y-1/2 left-3">
-      <div v-if="$route.name !== 'homeView'" class="tooltip" data-tip="Back" data-test-id="back-button">
-        <button @click="router.push('/')" class="btn btn-soft btn-circle">
-          <span class="icon-[fa7-solid--chevron-left] size-4"></span>
-        </button>
-      </div>
+      <button v-if="$route.name !== 'homeView'" @click="router.push('/')" title="Back" data-test-id="back-button" class="btn btn-soft btn-circle">
+        <span class="icon-[fa7-solid--chevron-left] size-4"></span>
+      </button>
       <div v-else class="join">
-        <div class="tooltip" data-tip="Terminal" data-test-id="terminal-button">
-          <button @click="router.push('/commands')" class="btn px-[0.7rem] btn-soft join-item rounded-l-full">
-            <span class="icon-[fa7-solid--terminal] size-4"></span>
-          </button>
-        </div>
-        <div v-if="!authEnabled" data-test-id="openapi-button" class="tooltip" data-tip="OpenAPI Documentation">
-          <a href="/api/docs" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
-            <span class="icon-[simple-icons--openapiinitiative] size-4"></span>
-          </a>
-        </div>
-        <div v-else class="tooltip" data-tip="Logout" data-test-id="logout-button">
-          <button @click="logout" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
-            <span class="icon-[fa7-solid--right-from-bracket] size-4"></span>
-          </button>
-        </div>
+        <button @click="router.push('/commands')" title="Terminal" data-test-id="terminal-button" class="btn px-[0.7rem] btn-soft join-item rounded-l-full">
+          <span class="icon-[fa7-solid--terminal] size-4"></span>
+        </button>
+        <a v-if="!authEnabled" href="/api/docs" title="OpenAPI Documentation" data-test-id="openapi-button" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
+          <span class="icon-[simple-icons--openapiinitiative] size-4"></span>
+        </a>
+        <button v-else @click="logout" title="Logout" data-test-id="logout-button" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
+          <span class="icon-[fa7-solid--right-from-bracket] size-4"></span>
+        </button>
       </div>
     </div>
 
@@ -61,28 +53,28 @@ const showExtraButtons = computed(() => currentJob.value === null);
 
     <Transition mode="out-in">
       <div class="join absolute top-1/2 -translate-y-1/2 right-3" v-if="$route.name !== 'commandView'">
-        <div class="tooltip" data-tip="Select Jobs" v-if="showExtraButtons" data-test-id="select-button">
-          <button
-            onclick="selectModal.showModal()"
-            class="btn px-3 btn-soft rounded-l-full"
-            :class="[jobsUnchecked ? 'btn-primary' : 'btn-secondary', showExtraButtons ? 'join-item' : '']"
-            :disabled="disabled"
-          >
-            <span class="icon-[fa7-solid--list-check] size-4"></span>
-          </button>
-        </div>
-        <div class="tooltip" :data-tip="playLabel">
-          <button
-            @click="run"
-            data-test-id="run-button"
-            class="btn px-[0.6rem] btn-soft"
-            :disabled="disabled || checked.length === 0"
-            :class="showExtraButtons ? 'join-item rounded-r-full' : 'btn-circle'"
-          >
-            <span v-if="!disabled || loading" class="icon-[fa7-solid--play] size-4"></span>
-            <span v-else class="loading loading-spinner size-4"></span>
-          </button>
-        </div>
+        <button
+          v-if="showExtraButtons"
+          onclick="selectModal.showModal()"
+          title="Select Jobs"
+          data-test-id="select-button"
+          class="btn px-3 btn-soft rounded-l-full"
+          :class="[jobsUnchecked ? 'btn-primary' : 'btn-secondary', showExtraButtons ? 'join-item' : '']"
+          :disabled="disabled"
+        >
+          <span class="icon-[fa7-solid--list-check] size-4"></span>
+        </button>
+        <button
+          @click="run"
+          data-test-id="run-button"
+          :title="playLabel"
+          class="btn px-[0.6rem] btn-soft"
+          :disabled="disabled || checked.length === 0"
+          :class="showExtraButtons ? 'join-item rounded-r-full' : 'btn-circle'"
+        >
+          <span v-if="!disabled || loading" class="icon-[fa7-solid--play] size-4"></span>
+          <span v-else class="loading loading-spinner size-4"></span>
+        </button>
       </div>
     </Transition>
     <JobSelectModal />
