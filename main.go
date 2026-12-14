@@ -108,4 +108,6 @@ func main() {
 	}
 	stop()
 	<-shutdownDone
+
+	js.Close()
 }

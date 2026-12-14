@@ -221,6 +221,12 @@ func (js *JobService) Shutdown() {
 	js.Queries.StopRunning(context.Background())
 }
 
+func (js *JobService) Close() {
+	if err := js.DB.Close(); err != nil {
+		slog.Error("Failed to close database", "error", err)
+	}
+}
+
 func deleteOrphanedRuns(queries *jobs.Queries) {
 	slugs := []string{}
 	for _, job := range config.GetJobs() {

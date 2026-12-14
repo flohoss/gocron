@@ -933,3 +933,37 @@ func TestPurgeIfOutdated_RemovesWriteAheadLogSideFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestClose_CheckpointsWriteAheadLogIntoDatabaseFile(t *testing.T) {
+	// A stopped instance must leave db.sqlite self-contained, because that is
+	// the file users copy when they back up their data.
+	dbPath := setupSQLiteTestConfig(t, t.TempDir(), "checkpoint.sqlite")
+	db := openTestSQLite(t)
+
+	js := &JobService{DB: db, Queries: jobs.New(db), Events: events.New(func(string) {})}
+	if _, err := js.startRun(context.Background(), "checkpoint job", "checkpoint-job"); err != nil {
+		t.Fatalf("failed to write a run: %v", err)
+	}
+
+	js.Close()
+
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be checkpointed away, got err %v", dbPath+suffix, err)
+		}
+	}
+
+	restored, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("failed to reopen database: %v", err)
+	}
+	defer restored.Close()
+
+	var runs int
+	if err := restored.QueryRow("SELECT COUNT(*) FROM runs").Scan(&runs); err != nil {
+		t.Fatalf("failed to count runs: %v", err)
+	}
+	if runs != 1 {
+		t.Fatalf("expected the run to survive in db.sqlite, got %d", runs)
+	}
+}
