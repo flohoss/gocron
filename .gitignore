@@ -208,7 +208,7 @@ dist
 # Built Visual Studio Code Extensions
 *.vsix
 
-config/db.sqlite
+config/db.sqlite*
 config/config.yaml
 !internal/webui/dist/
 internal/webui/dist/*
