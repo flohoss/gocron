@@ -69,6 +69,10 @@ Rebuild images after bumping: `docker compose build backend go format`
 
 Never reintroduce `mapstructure.StringToTimeLocationHookFunc` for `time_zone`. It leaks the raw `time.LoadLocation` error, which is platform-dependent: a sandboxed darwin build returns `operation not permitted` (EACCES) for an unknown zone instead of `unknown time zone`, while Linux hits ENOENT and falls through to the embedded `time/tzdata`. Keep the project-owned `timeLocationDecodeHookFunc` in `config/config.go` — it guarantees the error message on all platforms. Check this when bumping `github.com/go-viper/mapstructure` or `github.com/spf13/viper`.
 
+### Sandboxed test builds (Nix)
+
+The Nix build runs `go test` with network binding denied, so `httptest.NewServer` panics with `bind: operation not permitted`. Use `httptest.NewTestServer(t, handler)` instead, which serves over Go's in-memory network and needs no port; drive requests through its `Client()`. When the code under test uses a package-level `*http.Client` without a transport, install `srv.Client().Transport` as `http.DefaultTransport` for the duration of the test (see `newHealthcheckRecorder` in `services/jobs_test.go`).
+
 ## Git
 
 - Do not commit automatically — wait until explicitly asked.

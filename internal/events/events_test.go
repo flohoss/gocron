@@ -28,8 +28,10 @@ func newEventServer(t *testing.T, e *Event) *httptest.Server {
 	router := echo.New()
 	router.GET("/api/events", e.GetHandler())
 
-	srv := httptest.NewServer(router)
-	t.Cleanup(srv.Close)
+	// NewTestServer serves over an in-memory network, so tests never bind a
+	// port and work in sandboxed builds. Client starts it and sets URL.
+	srv := httptest.NewTestServer(t, router)
+	srv.Client()
 
 	return srv
 }
@@ -91,7 +93,7 @@ func TestOnSubscribe_CalledForKnownStream(t *testing.T) {
 	}
 
 	go func() {
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := srv.Client().Do(req)
 		if err == nil {
 			defer resp.Body.Close()
 			buf := make([]byte, 64)
@@ -114,7 +116,7 @@ func TestGetHandler_UnknownStreamReturnsNotFound(t *testing.T) {
 
 	srv := newEventServer(t, e)
 
-	resp, err := http.Get(srv.URL + "/api/events?stream=unknown")
+	resp, err := srv.Client().Get(srv.URL + "/api/events?stream=unknown")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +217,7 @@ func startStream(t *testing.T, srv *httptest.Server, streamID string) (context.C
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -468,7 +470,7 @@ func TestConcurrentPublishAndSubscribe(t *testing.T) {
 					cancel()
 					continue
 				}
-				resp, err := http.DefaultClient.Do(req)
+				resp, err := srv.Client().Do(req)
 				if err != nil {
 					cancel()
 					continue

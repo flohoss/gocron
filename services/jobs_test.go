@@ -90,21 +90,8 @@ func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
-	var paths []string
-	var mu sync.Mutex
-	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		paths = append(paths, r.URL.Path)
-		mu.Unlock()
-	}))
-	defer ping.Close()
-
-	loadJobsConfig(t, config.HealthCheck{
-		Type:    http.MethodPost,
-		Start:   config.Url{Url: ping.URL + "/start"},
-		End:     config.Url{Url: ping.URL + "/end"},
-		Failure: config.Url{Url: ping.URL + "/failure"},
-	})
+	healthcheck, pinged := newHealthcheckRecorder(t)
+	loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
 		Queries:   queries,
@@ -124,6 +111,7 @@ func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
 		t.Fatal("expected ExecuteJobs to report failure")
 	}
 
+	paths := pinged()
 	want := []string{"/start", "/failure"}
 	if len(paths) != len(want) {
 		t.Fatalf("unexpected pings: got %v want %v", paths, want)
@@ -220,21 +208,8 @@ func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	var mu sync.Mutex
-	var paths []string
-	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		paths = append(paths, r.URL.Path)
-		mu.Unlock()
-	}))
-	defer ping.Close()
-
-	loadJobsConfig(t, config.HealthCheck{
-		Type:    http.MethodPost,
-		Start:   config.Url{Url: ping.URL + "/start"},
-		End:     config.Url{Url: ping.URL + "/end"},
-		Failure: config.Url{Url: ping.URL + "/failure"},
-	})
+	healthcheck, pinged := newHealthcheckRecorder(t)
+	loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
 		Queries:   queries,
@@ -247,6 +222,7 @@ func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 		t.Fatal("expected the run to report failure")
 	}
 
+	paths := pinged()
 	want := []string{"/start", "/failure"}
 	if len(paths) != len(want) || paths[0] != want[0] || paths[1] != want[1] {
 		t.Fatalf("unexpected pings: got %v want %v", paths, want)
@@ -312,21 +288,8 @@ func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 	queries := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
-	var paths []string
-	var mu sync.Mutex
-	ping := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		paths = append(paths, r.URL.Path)
-		mu.Unlock()
-	}))
-	defer ping.Close()
-
-	loadJobsConfig(t, config.HealthCheck{
-		Type:    http.MethodPost,
-		Start:   config.Url{Url: ping.URL + "/start"},
-		End:     config.Url{Url: ping.URL + "/end"},
-		Failure: config.Url{Url: ping.URL + "/failure"},
-	})
+	healthcheck, pinged := newHealthcheckRecorder(t)
+	loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
 		Queries:   queries,
@@ -343,6 +306,7 @@ func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 		t.Fatal("expected ExecuteJobs to report success")
 	}
 
+	paths := pinged()
 	want := []string{"/start", "/end"}
 	if len(paths) != len(want) {
 		t.Fatalf("unexpected pings: got %v want %v", paths, want)
@@ -414,6 +378,35 @@ func setupTestDB(t *testing.T) *jobs.Queries {
 	t.Cleanup(func() { queries.StopRunning(context.Background()) })
 
 	return queries
+}
+
+func newHealthcheckRecorder(t *testing.T) (config.HealthCheck, func() []string) {
+	t.Helper()
+
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+	}))
+
+	originalTransport := http.DefaultTransport
+	http.DefaultTransport = srv.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+	healthCheck := config.HealthCheck{
+		Type:    http.MethodPost,
+		Start:   config.Url{Url: srv.URL + "/start"},
+		End:     config.Url{Url: srv.URL + "/end"},
+		Failure: config.Url{Url: srv.URL + "/failure"},
+	}
+
+	return healthCheck, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), paths...)
+	}
 }
 
 func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) {
