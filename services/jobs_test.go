@@ -741,10 +741,11 @@ func TestExecuteJob_Timeout(t *testing.T) {
 		jobCancel: cancel,
 	}
 
+	timeout := 1 * time.Second
 	job := &config.Job{
 		Name:     "test timeout",
 		Slug:     "test-timeout",
-		Timeout:  1 * time.Second,
+		Timeout:  &timeout,
 		Commands: []string{"sleep 30"},
 	}
 
