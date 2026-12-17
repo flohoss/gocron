@@ -79,16 +79,16 @@ type Env struct {
 }
 
 type Job struct {
-	Name            string        `mapstructure:"name" validate:"required" json:"name"`
-	Slug            string        `mapstructure:"-" json:"slug"`
-	Cron            string        `mapstructure:"cron" validate:"omitempty,cron" json:"cron"`
-	DisableCron     bool          `mapstructure:"disable_cron" json:"disable_cron"`
-	DisableFailFast bool          `mapstructure:"disable_fail_fast" json:"disable_fail_fast"`
-	Timeout         time.Duration `mapstructure:"timeout" validate:"gte=0" json:"timeout,omitempty"`
-	Retries         int           `mapstructure:"retries" validate:"gte=0" json:"retries,omitempty"`
-	Envs            []Env         `mapstructure:"envs" validate:"dive" json:"-"`
-	Commands        []string      `mapstructure:"commands" validate:"required" json:"-"`
-	Disabled        bool          `json:"disabled"`
+	Name            string         `mapstructure:"name" validate:"required" json:"name"`
+	Slug            string         `mapstructure:"-" json:"slug"`
+	Cron            string         `mapstructure:"cron" validate:"omitempty,cron" json:"cron"`
+	DisableCron     bool           `mapstructure:"disable_cron" json:"disable_cron"`
+	DisableFailFast bool           `mapstructure:"disable_fail_fast" json:"disable_fail_fast"`
+	Timeout         *time.Duration `mapstructure:"timeout" validate:"omitempty,gte=0" json:"timeout,omitempty"`
+	Retries         *int           `mapstructure:"retries" validate:"omitempty,gte=0" json:"retries,omitempty"`
+	Envs            []Env          `mapstructure:"envs" validate:"dive" json:"-"`
+	Commands        []string       `mapstructure:"commands" validate:"required" json:"-"`
+	Disabled        bool           `json:"disabled"`
 }
 
 type JobDefaults struct {
@@ -524,8 +524,8 @@ func GetJobsCron(job *Job) string {
 func GetTimeoutForJob(job *Job) time.Duration {
 	mu.RLock()
 	defer mu.RUnlock()
-	if job.Timeout > 0 {
-		return job.Timeout
+	if job.Timeout != nil {
+		return *job.Timeout
 	}
 	return cfg.JobDefaults.Timeout
 }
@@ -533,8 +533,8 @@ func GetTimeoutForJob(job *Job) time.Duration {
 func GetRetriesForJob(job *Job) int {
 	mu.RLock()
 	defer mu.RUnlock()
-	if job.Retries > 0 {
-		return job.Retries
+	if job.Retries != nil {
+		return *job.Retries
 	}
 	return cfg.JobDefaults.Retries
 }

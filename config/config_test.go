@@ -12,6 +12,10 @@ import (
 	"github.com/spf13/viper"
 )
 
+func ptr[T any](v T) *T {
+	return &v
+}
+
 func setConfigForTest(t *testing.T, testCfg GlobalConfig) {
 	t.Helper()
 
@@ -229,7 +233,7 @@ func TestGetTimeoutForJob_UsesJobTimeoutOrDefault(t *testing.T) {
 		JobDefaults: JobDefaults{Timeout: 10 * time.Second},
 	})
 
-	jobWithTimeout := Job{Name: "with-timeout", Timeout: 90 * time.Second}
+	jobWithTimeout := Job{Name: "with-timeout", Timeout: ptr(90 * time.Second)}
 	if got := GetTimeoutForJob(&jobWithTimeout); got != 90*time.Second {
 		t.Fatalf("unexpected timeout for job with explicit timeout: %v", got)
 	}
@@ -254,7 +258,7 @@ func TestGetRetriesForJob_UsesJobRetriesOrDefault(t *testing.T) {
 		JobDefaults: JobDefaults{Retries: 1},
 	})
 
-	jobWithRetries := Job{Name: "with-retries", Retries: 3}
+	jobWithRetries := Job{Name: "with-retries", Retries: ptr(3)}
 	if got := GetRetriesForJob(&jobWithRetries); got != 3 {
 		t.Fatalf("unexpected retries for job with explicit retries: %d", got)
 	}
@@ -359,11 +363,11 @@ func TestLoadRepoConfigFile_ValidatesAndParses(t *testing.T) {
 	for _, job := range jobs {
 		delete(expectedJobs, job.Name)
 		if job.Name == "Example Timeout And Retries" {
-			if job.Timeout != 30*time.Second {
+			if job.Timeout == nil || *job.Timeout != 30*time.Second {
 				t.Fatalf("expected 30s timeout, got %v", job.Timeout)
 			}
-			if job.Retries != 2 {
-				t.Fatalf("expected 2 retries, got %d", job.Retries)
+			if job.Retries == nil || *job.Retries != 2 {
+				t.Fatalf("expected 2 retries, got %v", job.Retries)
 			}
 		}
 	}
@@ -849,7 +853,7 @@ func TestValidateAndLoadConfig_AcceptsValidDuration(t *testing.T) {
 	}
 
 	jobs := GetJobs()
-	if jobs[0].Timeout != 90*time.Second {
+	if jobs[0].Timeout == nil || *jobs[0].Timeout != 90*time.Second {
 		t.Fatalf("expected 90s timeout, got %v", jobs[0].Timeout)
 	}
 }
@@ -1069,11 +1073,11 @@ func TestValidateAndLoadConfig_ParsesTimeoutAndRetries(t *testing.T) {
 	}
 
 	jobs := GetJobs()
-	if jobs[0].Timeout != 90*time.Second {
+	if jobs[0].Timeout == nil || *jobs[0].Timeout != 90*time.Second {
 		t.Fatalf("expected 90s timeout, got %v", jobs[0].Timeout)
 	}
-	if jobs[0].Retries != 3 {
-		t.Fatalf("expected 3 retries, got %d", jobs[0].Retries)
+	if jobs[0].Retries == nil || *jobs[0].Retries != 3 {
+		t.Fatalf("expected 3 retries, got %v", jobs[0].Retries)
 	}
 }
 
@@ -1411,5 +1415,54 @@ func TestValidateAndLoadConfig_RejectsIssuerThatIsNotAURL(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "auth.oidc.issuer_url") {
 		t.Fatalf("unexpected error message:\n%s", err)
+	}
+}
+
+func TestGetRetriesForJob_ExplicitZeroOverridesDefault(t *testing.T) {
+	setConfigForTest(t, GlobalConfig{
+		JobDefaults: JobDefaults{Retries: 2},
+	})
+
+	job := Job{Name: "no-retries", Retries: ptr(0)}
+	if got := GetRetriesForJob(&job); got != 0 {
+		t.Fatalf("expected an explicit retries: 0 to win over the default, got %d", got)
+	}
+}
+
+func TestGetTimeoutForJob_ExplicitZeroOverridesDefault(t *testing.T) {
+	setConfigForTest(t, GlobalConfig{
+		JobDefaults: JobDefaults{Timeout: 10 * time.Second},
+	})
+
+	job := Job{Name: "no-timeout", Timeout: ptr(time.Duration(0))}
+	if got := GetTimeoutForJob(&job); got != 0 {
+		t.Fatalf("expected an explicit timeout: 0s to win over the default, got %v", got)
+	}
+}
+
+func TestValidateAndLoadConfig_KeepsExplicitZeroRetriesAndTimeout(t *testing.T) {
+	v := baseConfig()
+	v.Set("job_defaults.retries", 2)
+	v.Set("job_defaults.timeout", "10s")
+	v.Set("jobs", []map[string]any{{
+		"name":     "Explicit Zero Job",
+		"retries":  0,
+		"timeout":  "0s",
+		"commands": []string{"echo test"},
+	}})
+
+	if err := ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	job := GetJobByName("Explicit Zero Job")
+	if job == nil {
+		t.Fatal("expected the job to be loaded")
+	}
+	if got := GetRetriesForJob(job); got != 0 {
+		t.Fatalf("expected retries: 0 from the config file, got %d", got)
+	}
+	if got := GetTimeoutForJob(job); got != 0 {
+		t.Fatalf("expected timeout: 0s from the config file, got %v", got)
 	}
 }
