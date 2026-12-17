@@ -40,7 +40,13 @@ const showExtraButtons = computed(() => currentJob.value === null);
         <button @click="router.push('/commands')" title="Terminal" data-test-id="terminal-button" class="btn px-[0.7rem] btn-soft join-item rounded-l-full">
           <span class="icon-[fa7-solid--terminal] size-4"></span>
         </button>
-        <a v-if="!authEnabled" href="/api/docs" title="OpenAPI Documentation" data-test-id="openapi-button" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
+        <a
+          v-if="!authEnabled"
+          href="/api/docs"
+          title="OpenAPI Documentation"
+          data-test-id="openapi-button"
+          class="btn px-3 btn-soft btn-secondary join-item rounded-r-full"
+        >
           <span class="icon-[simple-icons--openapiinitiative] size-4"></span>
         </a>
         <button v-else @click="logout" title="Logout" data-test-id="logout-button" class="btn px-3 btn-soft btn-secondary join-item rounded-r-full">
@@ -79,5 +85,4 @@ const showExtraButtons = computed(() => currentJob.value === null);
     </Transition>
     <JobSelectModal />
   </header>
-
 </template>

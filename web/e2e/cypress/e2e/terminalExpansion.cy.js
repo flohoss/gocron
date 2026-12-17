@@ -135,7 +135,6 @@ describe('Terminal expansion', () => {
 
     cy.contains('code', 'hello world', { timeout: 15000 }).should('exist');
 
-
     cy.contains('code', 'hello world', { timeout: 15000 }).should('exist');
   });
 
