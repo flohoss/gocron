@@ -7,6 +7,6 @@
     "open": "cypress open"
   },
   "devDependencies": {
-    "cypress": "^16.5.1"
+    "cypress": "^16.6.0"
   }
 }

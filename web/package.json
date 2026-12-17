@@ -14,19 +14,19 @@
     "daisyui": "^5.8.3",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.47",
-    "vue-router": "5.7.1"
+    "vue-router": "5.7.3"
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "^0.99.0",
-    "@iconify/json": "^2.2.569",
+    "@iconify/json": "^2.2.570",
     "@iconify/tailwind4": "^1.2.3",
     "@types/humanize-duration": "^3.27.4",
     "@types/node": "^26.6.12",
     "@vitejs/plugin-vue": "^6.1.1",
     "@vue/tsconfig": "^0.9.1",
     "typescript": "~6.0.3",
-    "vite": "^8.4.3",
-    "vue-tsc": "^3.4.1"
+    "vite": "^8.4.4",
+    "vue-tsc": "^3.4.3"
   },
   "overrides": {
     "js-yaml": "^4.3.2"
