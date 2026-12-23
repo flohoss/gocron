@@ -94,8 +94,9 @@ server:
 #     client_id: ''
 #     client_secret: ''
 #
-#     # How long a login stays valid (signed JWT cookie lifetime)
-#     session_ttl: '24h'
+#     # How long a login stays valid; active sessions extend this (signed JWT
+#     # cookie lifetime)
+#     session_ttl: '4h'
 #
 #     # Set to true when GoCron is served over HTTPS
 #     cookie_secure: false
