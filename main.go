@@ -49,14 +49,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	authService, err := auth.New(auth.Options{
-		Enabled:      config.GetAuth().OIDC.Enabled,
-		IssuerURL:    config.GetAuth().OIDC.IssuerURL,
-		ClientID:     config.GetAuth().OIDC.ClientID,
-		ClientSecret: config.GetAuth().OIDC.ClientSecret,
-		SessionTTL:   config.GetAuth().OIDC.SessionTTL,
-		CookieSecure: config.GetAuth().OIDC.CookieSecure,
-		AppURL:       config.GetAppUrl(),
+	authService, err := auth.New(func() auth.Options {
+		oidc := config.GetAuth().OIDC
+
+		return auth.Options{
+			Enabled:      oidc.Enabled,
+			IssuerURL:    oidc.IssuerURL,
+			ClientID:     oidc.ClientID,
+			ClientSecret: oidc.ClientSecret,
+			SessionTTL:   oidc.SessionTTL,
+			CookieSecure: oidc.CookieSecure,
+			AppURL:       config.GetAppUrl(),
+		}
 	})
 	if err != nil {
 		slog.Error(err.Error())

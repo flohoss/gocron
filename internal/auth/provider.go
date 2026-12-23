@@ -16,14 +16,13 @@ import (
 const discoveryTimeout = 10 * time.Second
 
 type provider struct {
-	mu        sync.Mutex
-	state     *providerState
-	issuerURL string
-	clientID  string
-	secret    string
+	mu       sync.Mutex
+	state    *providerState
+	settings func() Options
 }
 
 type providerState struct {
+	key      string
 	verifier *oidc.IDTokenVerifier
 	config   oauth2.Config
 }
@@ -32,12 +31,8 @@ func randomToken() string {
 	return rand.Text()
 }
 
-func newProvider(opts Options) *provider {
-	return &provider{
-		issuerURL: opts.IssuerURL,
-		clientID:  opts.ClientID,
-		secret:    opts.ClientSecret,
-	}
+func newProvider(settings func() Options) *provider {
+	return &provider{settings: settings}
 }
 
 func (p *provider) warm() {
@@ -54,14 +49,17 @@ func (p *provider) isResolved() bool {
 }
 
 func (p *provider) resolve() (*providerState, error) {
+	opts := p.settings().withDefaults()
+	key := opts.IssuerURL + "|" + opts.ClientID
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.state != nil {
+	if p.state != nil && p.state.key == key {
 		return p.state, nil
 	}
 
-	state, err := p.discover()
+	state, err := discover(opts, key)
 	if err != nil {
 		return nil, err
 	}
@@ -70,25 +68,26 @@ func (p *provider) resolve() (*providerState, error) {
 	return state, nil
 }
 
-func (p *provider) discover() (*providerState, error) {
+func discover(opts Options, key string) (*providerState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), discoveryTimeout)
 	defer cancel()
 
-	oidcProvider, err := oidc.NewProvider(ctx, p.issuerURL)
+	oidcProvider, err := oidc.NewProvider(ctx, opts.IssuerURL)
 	if err != nil {
-		slog.Warn("OIDC discovery failed, will retry on the next request", "issuer", p.issuerURL, "error", err)
+		slog.Warn("OIDC discovery failed, will retry on the next request", "issuer", opts.IssuerURL, "error", err)
 
-		return nil, fmt.Errorf("%w: discovery for %q failed: %w", ErrProviderUnavailable, p.issuerURL, err)
+		return nil, fmt.Errorf("%w: discovery for %q failed: %w", ErrProviderUnavailable, opts.IssuerURL, err)
 	}
 
-	slog.Info("SSO provider discovered", "issuer", p.issuerURL)
+	slog.Info("SSO provider discovered", "issuer", opts.IssuerURL)
 
 	return &providerState{
+		key: key,
 		verifier: oidcProvider.Verifier(&oidc.Config{
-			ClientID: p.clientID,
+			ClientID: opts.ClientID,
 		}),
 		config: oauth2.Config{
-			ClientID: p.clientID,
+			ClientID: opts.ClientID,
 			Endpoint: oidcProvider.Endpoint(),
 			Scopes:   []string{"openid"},
 		},
@@ -96,13 +95,15 @@ func (p *provider) discover() (*providerState, error) {
 }
 
 func (p *provider) oauthConfig(redirectURL string) (oauth2.Config, *oidc.IDTokenVerifier, error) {
+	opts := p.settings().withDefaults()
+
 	state, err := p.resolve()
 	if err != nil {
 		return oauth2.Config{}, nil, err
 	}
 
 	login := state.config
-	login.ClientSecret = p.secret
+	login.ClientSecret = opts.ClientSecret
 	login.RedirectURL = redirectURL
 
 	return login, state.verifier, nil

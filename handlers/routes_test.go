@@ -81,6 +81,35 @@ func TestBuildRateLimitMiddleware_DisabledIsNoop(t *testing.T) {
 	}
 }
 
+func TestBuildRateLimitMiddleware_DisabledIsNoopAfterReload(t *testing.T) {
+	loadTestServerConfig(t, false, 0, 0)
+
+	limiter := buildRateLimitMiddleware()
+	handler := limiter(func(c *echo.Context) error {
+		return c.NoContent(http.StatusOK)
+	})
+
+	router := echo.New()
+	router.GET("/", handler)
+
+	loadTestServerConfig(t, true, 1, 1)
+
+	var blocked int
+	for i := 0; i < 5; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "198.51.100.7:1234"
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		if rec.Code == http.StatusTooManyRequests {
+			blocked++
+		}
+	}
+	if blocked == 0 {
+		t.Fatal("expected the reloaded rate limit to take effect")
+	}
+}
+
 func TestBuildRateLimitMiddleware_BlocksAboveBurst(t *testing.T) {
 	loadTestServerConfig(t, true, 1, 2)
 
@@ -180,6 +209,36 @@ func TestBuildCORSMiddleware_AdvertisesEchoDefaultMethods(t *testing.T) {
 	want := "GET,HEAD,PUT,PATCH,POST,DELETE"
 	if got != want {
 		t.Fatalf("expected %q, got %q", want, got)
+	}
+}
+
+func TestDynamicIPExtractor_FollowsTrustedProxiesReload(t *testing.T) {
+	loadTestServerConfig(t, false, 0, 0)
+
+	extractor := dynamicIPExtractor()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.5:1234"
+	req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")
+
+	if got := extractor(req); got != "10.0.0.5" {
+		t.Fatalf("expected direct IP before trusting proxies, got %q", got)
+	}
+
+	v := viper.New()
+	v.Set("time_zone", "UTC")
+	v.Set("server.address", "127.0.0.1")
+	v.Set("server.port", 8156)
+	v.Set("server.trusted_proxies", []string{"10.0.0.0/8"})
+	v.Set("jobs", []map[string]any{{
+		"name":     "Router Test Job",
+		"commands": []string{"echo test"},
+	}})
+	if err := config.ValidateAndLoadConfig(v); err != nil {
+		t.Fatalf("failed to reload test config: %v", err)
+	}
+
+	if got := extractor(req); got != "203.0.113.9" {
+		t.Fatalf("expected the reloaded trusted proxy to be used, got %q", got)
 	}
 }
 

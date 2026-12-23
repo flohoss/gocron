@@ -21,7 +21,7 @@ const (
 )
 
 type Auth struct {
-	opts     Options
+	settings func() Options
 	provider *provider
 	sessions *sessionManager
 }
@@ -30,23 +30,16 @@ type User struct {
 	Subject string
 }
 
-func New(opts Options) (*Auth, error) {
-	if opts.Enabled && (opts.IssuerURL == "" || opts.ClientID == "" || opts.ClientSecret == "") {
-		return nil, ErrMissingOIDCFields
-	}
-	if opts.SessionTTL <= 0 {
-		opts.SessionTTL = DefaultSessionTTL
-	}
-
-	sessions, err := newSessionManager(opts)
-	if err != nil {
+func New(settings func() Options) (*Auth, error) {
+	opts := settings().withDefaults()
+	if err := opts.validate(); err != nil {
 		return nil, err
 	}
 
 	auth := &Auth{
-		opts:     opts,
-		provider: newProvider(opts),
-		sessions: sessions,
+		settings: settings,
+		provider: newProvider(settings),
+		sessions: newSessionManager(settings),
 	}
 
 	if auth.Enabled() {
@@ -56,12 +49,20 @@ func New(opts Options) (*Auth, error) {
 	return auth, nil
 }
 
+func (a *Auth) options() Options {
+	if a == nil || a.settings == nil {
+		return Options{}.withDefaults()
+	}
+
+	return a.settings().withDefaults()
+}
+
 func (a *Auth) Enabled() bool {
 	if a == nil {
 		return false
 	}
 
-	return a.opts.Enabled
+	return a.options().Enabled
 }
 
 func (a *Auth) Middleware() echo.MiddlewareFunc {
@@ -94,8 +95,9 @@ func (a *Auth) ClearSession(c *echo.Context) {
 
 func (a *Auth) StartLogin(c *echo.Context, redirect string) error {
 	w, r := c.Response(), c.Request()
+	opts := a.options()
 
-	login, _, err := a.provider.oauthConfig(a.callbackURL(r))
+	login, _, err := a.provider.oauthConfig(a.callbackURL(r, opts))
 	if err != nil {
 		return err
 	}
@@ -108,20 +110,21 @@ func (a *Auth) StartLogin(c *echo.Context, redirect string) error {
 		value += stateSeparator + target
 	}
 
-	a.clearLoginState(w)
-	http.SetCookie(w, newCookie(stateCookieName, value, int(stateCookieTTL.Seconds()), time.Time{}, a.opts.CookieSecure))
+	a.clearLoginState(w, opts)
+	http.SetCookie(w, newCookie(stateCookieName, value, int(stateCookieTTL.Seconds()), time.Time{}, opts.CookieSecure))
 
 	return c.Redirect(http.StatusFound, login.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
 }
 
 func (a *Auth) HandleCallback(c *echo.Context) (*LoginResult, *LoginFailure) {
 	w, r := c.Response(), c.Request()
+	opts := a.options()
 
 	if raw := r.URL.Query().Get("error"); raw != "" {
 		return nil, &LoginFailure{Code: LoginErrorRejected, Cause: errors.New("provider reported " + raw)}
 	}
 
-	state, verifier, redirect, err := a.consumeLoginState(w, r)
+	state, verifier, redirect, err := a.consumeLoginState(w, r, opts)
 	if err != nil {
 		return nil, &LoginFailure{Code: LoginErrorExpired, Cause: err}
 	}
@@ -130,7 +133,7 @@ func (a *Auth) HandleCallback(c *echo.Context) (*LoginResult, *LoginFailure) {
 		return nil, &LoginFailure{Code: LoginErrorExpired, Cause: ErrStateMismatch}
 	}
 
-	subject, err := a.provider.exchange(r.Context(), r.URL.Query().Get("code"), verifier, a.callbackURL(r))
+	subject, err := a.provider.exchange(r.Context(), r.URL.Query().Get("code"), verifier, a.callbackURL(r, opts))
 	if err != nil {
 		return nil, &LoginFailure{Code: ClassifyLoginError(err), Cause: err}
 	}
@@ -152,8 +155,8 @@ type LoginFailure struct {
 	Cause error
 }
 
-func (a *Auth) consumeLoginState(w http.ResponseWriter, r *http.Request) (state, verifier, redirect string, err error) {
-	a.clearLoginState(w)
+func (a *Auth) consumeLoginState(w http.ResponseWriter, r *http.Request, opts Options) (state, verifier, redirect string, err error) {
+	a.clearLoginState(w, opts)
 
 	cookie, cookieErr := r.Cookie(stateCookieName)
 	if cookieErr != nil {
@@ -173,13 +176,13 @@ func (a *Auth) consumeLoginState(w http.ResponseWriter, r *http.Request) (state,
 	return state, verifier, redirect, nil
 }
 
-func (a *Auth) clearLoginState(w http.ResponseWriter) {
-	http.SetCookie(w, newCookie(stateCookieName, "", -1, time.Time{}, a.opts.CookieSecure))
+func (a *Auth) clearLoginState(w http.ResponseWriter, opts Options) {
+	http.SetCookie(w, newCookie(stateCookieName, "", -1, time.Time{}, opts.CookieSecure))
 }
 
-func (a *Auth) callbackURL(r *http.Request) string {
-	if a.opts.AppURL != "" {
-		return strings.TrimSuffix(a.opts.AppURL, "/") + CallbackRoute
+func (a *Auth) callbackURL(r *http.Request, opts Options) string {
+	if opts.AppURL != "" {
+		return strings.TrimSuffix(opts.AppURL, "/") + CallbackRoute
 	}
 
 	return scheme(r) + "://" + r.Host + CallbackRoute

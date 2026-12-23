@@ -11,6 +11,28 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
+func sessionKeyForTest(t *testing.T) []byte {
+	t.Helper()
+
+	key, err := sessionKey(testOptions().ClientSecret)
+	if err != nil {
+		t.Fatalf("failed to derive session key: %v", err)
+	}
+
+	return key
+}
+
+func signForTest(t *testing.T, subject string, issuedAt, expiresAt time.Time) string {
+	t.Helper()
+
+	token, err := signSession(sessionKeyForTest(t), subject, issuedAt, expiresAt)
+	if err != nil {
+		t.Fatalf("failed to sign session: %v", err)
+	}
+
+	return token
+}
+
 func sessionFromRecorder(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 
@@ -25,7 +47,7 @@ func sessionFromRecorder(t *testing.T, rec *httptest.ResponseRecorder) *http.Coo
 func TestSessionManager_StartSetsSignedCookie(t *testing.T) {
 	auth := newTestAuth(t)
 	rec := httptest.NewRecorder()
-	expiresBefore := time.Now().Add(auth.sessions.ttl - time.Second)
+	expiresBefore := time.Now().Add(testOptions().SessionTTL - time.Second)
 
 	if err := auth.sessions.start(rec, "user-subject"); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -51,14 +73,11 @@ func TestSessionManager_AuthenticateRejectsInvalidTokens(t *testing.T) {
 	auth := newTestAuth(t)
 	valid := startTestSession(t, auth, "user-subject")
 
-	expired, err := auth.sessions.sign("user-subject", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
-	if err != nil {
-		t.Fatalf("failed to sign an expired token: %v", err)
-	}
+	expired := signForTest(t, "user-subject", time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour))
 
 	otherSecret := testOptions()
 	otherSecret.ClientSecret = "another-secret"
-	otherAuth, err := New(otherSecret)
+	otherAuth, err := New(func() Options { return otherSecret })
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}
@@ -85,10 +104,7 @@ func TestSessionManager_AuthenticateRejectsInvalidTokens(t *testing.T) {
 
 func TestSessionManager_RejectsTokenWithoutSubject(t *testing.T) {
 	auth := newTestAuth(t)
-	token, err := auth.sessions.sign("", time.Now(), time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatalf("failed to sign token: %v", err)
-	}
+	token := signForTest(t, "", time.Now(), time.Now().Add(time.Hour))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
@@ -100,10 +116,7 @@ func TestSessionManager_RejectsTokenWithoutSubject(t *testing.T) {
 func TestSessionManager_RenewsPastHalfTTL(t *testing.T) {
 	auth := newTestAuth(t)
 	subject := "user-subject"
-	token, err := auth.sessions.sign(subject, time.Now().Add(-30*time.Minute), time.Now().Add(30*time.Minute))
-	if err != nil {
-		t.Fatalf("failed to sign token: %v", err)
-	}
+	token := signForTest(t, subject, time.Now().Add(-30*time.Minute), time.Now().Add(30*time.Minute))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
@@ -117,17 +130,14 @@ func TestSessionManager_RenewsPastHalfTTL(t *testing.T) {
 	if renewed == nil {
 		t.Fatal("expected a renewed session cookie")
 	}
-	if !renewed.Expires.After(time.Now().Add(auth.sessions.ttl - time.Minute)) {
+	if !renewed.Expires.After(time.Now().Add(testOptions().SessionTTL - time.Minute)) {
 		t.Fatalf("expected the renewed cookie to extend the session, got %v", renewed.Expires)
 	}
 }
 
 func TestSessionManager_DoesNotRenewBeforeHalfTTL(t *testing.T) {
 	auth := newTestAuth(t)
-	token, err := auth.sessions.sign("user-subject", time.Now(), time.Now().Add(auth.sessions.ttl))
-	if err != nil {
-		t.Fatalf("failed to sign token: %v", err)
-	}
+	token := signForTest(t, "user-subject", time.Now(), time.Now().Add(testOptions().SessionTTL))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
@@ -180,10 +190,30 @@ func TestSessionManager_AuthenticateRejectsWhenKeyIsEmpty(t *testing.T) {
 func disabledAuth(t *testing.T) *Auth {
 	t.Helper()
 
-	auth, err := New(Options{})
+	auth, err := New(func() Options { return Options{} })
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	return auth
+}
+
+func TestSessionManager_FollowsReloadedTTL(t *testing.T) {
+	opts := testOptions()
+	auth, err := New(func() Options { return opts })
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	opts.SessionTTL = 2 * time.Hour
+
+	rec := httptest.NewRecorder()
+	if err := auth.sessions.start(rec, "user-subject"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	cookie := sessionFromRecorder(t, rec)
+	if !cookie.Expires.After(time.Now().Add(time.Hour)) {
+		t.Fatalf("expected the cookie to follow the reloaded 2h TTL, got %v", cookie.Expires)
+	}
 }

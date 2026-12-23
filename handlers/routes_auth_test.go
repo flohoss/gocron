@@ -50,11 +50,13 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 
 	db := openTestDB(t)
 
-	authService, err := auth.New(auth.Options{
-		Enabled:      true,
-		IssuerURL:    "https://sso.example.com",
-		ClientID:     "gocron",
-		ClientSecret: "test-secret",
+	authService, err := auth.New(func() auth.Options {
+		return auth.Options{
+			Enabled:      true,
+			IssuerURL:    "https://sso.example.com",
+			ClientID:     "gocron",
+			ClientSecret: "test-secret",
+		}
 	})
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
@@ -125,7 +127,7 @@ func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 		t.Fatalf("failed to load test config: %v", err)
 	}
 
-	authService, err := auth.New(auth.Options{})
+	authService, err := auth.New(func() auth.Options { return auth.Options{} })
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}

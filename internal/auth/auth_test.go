@@ -28,7 +28,7 @@ func newOIDCServer(t *testing.T) *httptest.Server {
 }
 
 func TestNew_DisabledAuthenticatesNothing(t *testing.T) {
-	auth, err := New(Options{})
+	auth, err := New(func() Options { return Options{} })
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -42,7 +42,7 @@ func TestNew_RequiresProviderFieldsWhenEnabled(t *testing.T) {
 	opts := testOptions()
 	opts.ClientSecret = ""
 
-	if _, err := New(opts); !errors.Is(err, ErrMissingOIDCFields) {
+	if _, err := New(func() Options { return opts }); !errors.Is(err, ErrMissingOIDCFields) {
 		t.Fatalf("expected ErrMissingOIDCFields, got %v", err)
 	}
 }
@@ -51,12 +51,12 @@ func TestNew_DefaultsSessionTTL(t *testing.T) {
 	opts := testOptions()
 	opts.SessionTTL = 0
 
-	built, err := New(opts)
+	built, err := New(func() Options { return opts })
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if built.opts.SessionTTL != DefaultSessionTTL {
-		t.Fatalf("SessionTTL = %v, want %v", built.opts.SessionTTL, DefaultSessionTTL)
+	if built.options().SessionTTL != DefaultSessionTTL {
+		t.Fatalf("SessionTTL = %v, want %v", built.options().SessionTTL, DefaultSessionTTL)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestMiddleware_AcceptsAnAuthenticatedRequest(t *testing.T) {
 }
 
 func TestMiddleware_PassesThroughWhenDisabled(t *testing.T) {
-	auth, err := New(Options{})
+	auth, err := New(func() Options { return Options{} })
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestHandleCallback_RejectsMalformedStateCookies(t *testing.T) {
 	auth := newTestAuth(t)
 
 	for _, value := range []string{"", "only", "|verifier", "state|"} {
-		_, _, _, err := auth.consumeLoginState(httptest.NewRecorder(), requestWithStateCookie(value))
+		_, _, _, err := auth.consumeLoginState(httptest.NewRecorder(), requestWithStateCookie(value), auth.options())
 		if !errors.Is(err, ErrUnauthenticated) {
 			t.Errorf("expected ErrUnauthenticated for the state cookie %q, got %v", value, err)
 		}
@@ -400,14 +400,14 @@ func TestCallbackURL_PrefersAppURL(t *testing.T) {
 	opts := testOptions()
 	opts.AppURL = "https://app.example.com/"
 
-	auth, err := New(opts)
+	auth, err := New(func() Options { return opts })
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	_, req := newTestContext(http.MethodGet, "http://internal:8156/api/auth/login")
 
-	if got, want := auth.callbackURL(req), "https://app.example.com/api/auth/callback"; got != want {
+	if got, want := auth.callbackURL(req, auth.options()), "https://app.example.com/api/auth/callback"; got != want {
 		t.Fatalf("callbackURL() = %q, want %q", got, want)
 	}
 }
@@ -418,7 +418,7 @@ func TestCallbackURL_DerivesFromRequest(t *testing.T) {
 	_, req := newTestContext(http.MethodGet, "https://app.example.com:8156/api/auth/login")
 	req.Header.Set("X-Forwarded-Proto", "https")
 
-	if got, want := auth.callbackURL(req), "https://app.example.com:8156/api/auth/callback"; got != want {
+	if got, want := auth.callbackURL(req, auth.options()), "https://app.example.com:8156/api/auth/callback"; got != want {
 		t.Fatalf("callbackURL() = %q, want %q", got, want)
 	}
 }
@@ -428,5 +428,51 @@ func TestEnabled_ToleratesNilReceiver(t *testing.T) {
 
 	if auth.Enabled() {
 		t.Fatal("expected a nil Auth to be disabled")
+	}
+}
+
+// Every auth setting is read at request time, so toggling SSO and changing the
+// provider credentials only needs a config reload, not a restart.
+func TestEnabled_FollowsSettings(t *testing.T) {
+	opts := testOptions()
+	opts.Enabled = false
+	auth, err := New(func() Options { return opts })
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if auth.Enabled() {
+		t.Fatal("expected auth to be disabled")
+	}
+
+	opts.Enabled = true
+	if !auth.Enabled() {
+		t.Fatal("expected auth to be enabled after the reload")
+	}
+}
+
+func TestHandleCallback_FollowsReloadedClientSecret(t *testing.T) {
+	server := newFakeProvider(t)
+	opts := testOptions()
+	opts.IssuerURL = server.URL
+
+	auth, err := New(func() Options { return opts })
+	if err != nil {
+		t.Fatalf("failed to create auth: %v", err)
+	}
+
+	oldCookie := startTestSession(t, auth, "user-subject")
+
+	opts.ClientSecret = "rotated-secret"
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(oldCookie)
+	if _, err := auth.Authenticate(echoContext(httptest.NewRecorder(), req)); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("expected a rotated secret to reject old cookies, got %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(startTestSession(t, auth, "user-subject"))
+	if _, err := auth.Authenticate(echoContext(rec, req)); err != nil {
+		t.Fatalf("expected a session signed with the reloaded secret to authenticate, got %v", err)
 	}
 }

@@ -22,7 +22,7 @@ func testOptions() Options {
 func newTestAuth(t *testing.T) *Auth {
 	t.Helper()
 
-	auth, err := New(testOptions())
+	auth, err := New(func() Options { return testOptions() })
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}

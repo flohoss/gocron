@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
@@ -30,7 +31,7 @@ func healthHandler(c *echo.Context) error {
 func InitRouter() *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
 		Logger:      slog.Default(),
-		IPExtractor: buildIPExtractor(config.GetTrustedProxies()),
+		IPExtractor: dynamicIPExtractor(),
 		// Group middleware must stay scoped to the routes registered through
 		// the group. Without this flag Echo auto-registers 404 catch-alls for
 		// every group with middleware, which would run the session check on
@@ -91,6 +92,29 @@ func buildIPExtractor(trustedProxies []string) echo.IPExtractor {
 	return echo.ExtractIPFromXFFHeader(options...)
 }
 
+func dynamicIPExtractor() echo.IPExtractor {
+	var (
+		mu        sync.Mutex
+		key       string
+		extractor echo.IPExtractor
+	)
+
+	return func(r *http.Request) string {
+		proxies := config.GetTrustedProxies()
+		proxyKey := strings.Join(proxies, ",")
+
+		mu.Lock()
+		if extractor == nil || proxyKey != key {
+			key = proxyKey
+			extractor = buildIPExtractor(proxies)
+		}
+		current := extractor
+		mu.Unlock()
+
+		return current(r)
+	}
+}
+
 func buildCORSMiddleware() echo.MiddlewareFunc {
 	return middleware.CORSWithConfig(middleware.CORSConfig{
 		UnsafeAllowOriginFunc: func(c *echo.Context, origin string) (string, bool, error) {
@@ -107,21 +131,51 @@ func buildCORSMiddleware() echo.MiddlewareFunc {
 }
 
 func buildRateLimitMiddleware() echo.MiddlewareFunc {
-	settings := config.GetRateLimitSettings()
-	if !settings.Enabled {
-		return func(next echo.HandlerFunc) echo.HandlerFunc {
-			return next
+	limiter := middleware.RateLimiterWithConfig(middleware.RateLimiterConfig{
+		Store: &dynamicRateLimiter{},
+	})
+
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		limited := limiter(next)
+		return func(c *echo.Context) error {
+			if !config.GetRateLimitSettings().Enabled {
+				return next(c)
+			}
+
+			return limited(c)
 		}
 	}
+}
 
-	store := middleware.NewRateLimiterMemoryStoreWithConfig(middleware.RateLimiterMemoryStoreConfig{
-		Rate:  settings.Rate,
-		Burst: settings.Burst,
-	})
+type dynamicRateLimiter struct {
+	mu       sync.Mutex
+	settings config.RateLimitSettings
+	store    *middleware.RateLimiterMemoryStore
+}
 
-	return middleware.RateLimiterWithConfig(middleware.RateLimiterConfig{
-		Store: store,
-	})
+func (d *dynamicRateLimiter) current() *middleware.RateLimiterMemoryStore {
+	settings := config.GetRateLimitSettings()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.store == nil || d.settings != settings {
+		d.settings = settings
+		d.store = middleware.NewRateLimiterMemoryStoreWithConfig(middleware.RateLimiterMemoryStoreConfig{
+			Rate:  settings.Rate,
+			Burst: settings.Burst,
+		})
+	}
+
+	return d.store
+}
+
+func (d *dynamicRateLimiter) Allow(identifier string) (bool, error) {
+	return d.current().Allow(identifier)
+}
+
+func (d *dynamicRateLimiter) AllowContext(c *echo.Context, identifier string) (bool, error) {
+	return d.current().AllowContext(c, identifier)
 }
 
 func SetupRouter(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {

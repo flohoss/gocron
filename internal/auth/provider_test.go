@@ -94,7 +94,7 @@ func newTestAuthForProvider(t *testing.T, server *httptest.Server) *Auth {
 	opts := testOptions()
 	opts.IssuerURL = server.URL
 
-	auth, err := New(opts)
+	auth, err := New(func() Options { return opts })
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}
