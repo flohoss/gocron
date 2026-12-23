@@ -63,13 +63,13 @@ func (i installer) shell(cmd string) error {
 	return i.run(cmd)
 }
 
-func Install() {
+func Install(cfg *config.Store) {
 	if !canInstallOnOS("/etc/os-release") {
 		slog.Warn("Software installation is only supported on Debian Linux, skipping", "os", runtime.GOOS)
 		return
 	}
 
-	softwareList := config.GetSoftware()
+	softwareList := cfg.Software()
 	if len(softwareList) == 0 {
 		slog.Debug("No software to install, skipping")
 		return

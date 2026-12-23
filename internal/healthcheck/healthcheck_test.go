@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/flohoss/gocron/config"
-	"github.com/spf13/viper"
 )
 
 // Use a custom transport so tests work in sandboxed CI where binding local ports is disallowed.
@@ -28,27 +27,18 @@ func withTestClient(t *testing.T, fn roundTripFunc) {
 	})
 }
 
-func loadHealthcheckConfig(t *testing.T, hc config.HealthCheck) {
+func loadHealthcheckConfig(t *testing.T, hc config.HealthCheck) config.HealthCheck {
 	t.Helper()
 
-	v := viper.New()
-	v.Set("log_level", "info")
-	v.Set("time_zone", "UTC")
-	v.Set("delete_runs_after_days", 7)
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("terminal.allow_all_commands", true)
-	v.Set("healthcheck", hc)
-
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to load test config: %v", err)
+	if hc.Type == "" {
+		hc.Type = http.MethodPost
 	}
+	return hc
 }
 
 func TestSendHttpRequest_EmptyURLIsNoop(t *testing.T) {
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
 
-	if err := sendHttpRequest(config.Url{}); err != nil {
+	if err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{}); err != nil {
 		t.Fatalf("expected no error for empty url, got %v", err)
 	}
 }
@@ -92,9 +82,7 @@ func TestSendHttpRequest_SendsMethodHeadersQueryAndBody(t *testing.T) {
 		Authorization: "Bearer abc",
 		Type:          http.MethodPost,
 	}
-	loadHealthcheckConfig(t, hc)
-
-	err := sendHttpRequest(config.Url{
+	err := sendHttpRequest(hc, config.Url{
 		Url: "http://example.com/notify",
 		Params: map[string]any{
 			"str":  "value",
@@ -123,9 +111,8 @@ func TestSendHttpRequest_SendsMethodHeadersQueryAndBody(t *testing.T) {
 }
 
 func TestSendHttpRequest_InvalidBodyReturnsError(t *testing.T) {
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
 
-	err := sendHttpRequest(config.Url{
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{
 		Url:  "https://example.com",
 		Body: "{not-json}",
 	})
@@ -146,9 +133,7 @@ func TestSendHttpRequest_Non200ReturnsError(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
-
-	err := sendHttpRequest(config.Url{Url: "http://example.com/fail"})
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{Url: "http://example.com/fail"})
 	if err == nil {
 		t.Fatal("expected non-200 error, got nil")
 	}
@@ -168,16 +153,16 @@ func TestSendStartEndFailure_CallConfiguredEndpoints(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{
+	hc := config.HealthCheck{
 		Type:    http.MethodPost,
 		Start:   config.Url{Url: "http://example.com/start"},
 		End:     config.Url{Url: "http://example.com/end"},
 		Failure: config.Url{Url: "http://example.com/failure"},
-	})
+	}
 
-	SendStart()
-	SendEnd()
-	SendFailure()
+	SendStart(hc)
+	SendEnd(hc)
+	SendFailure(hc)
 
 	if hits["/start"] != 1 || hits["/end"] != 1 || hits["/failure"] != 1 {
 		t.Fatalf("unexpected endpoint hit counts: %#v", hits)
@@ -193,12 +178,10 @@ func TestSendStart_LogsErrorOnFailure(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{
+	SendStart(config.HealthCheck{
 		Type:  http.MethodPost,
 		Start: config.Url{Url: "http://example.com/start"},
 	})
-
-	SendStart()
 }
 
 func TestSendEnd_LogsErrorOnFailure(t *testing.T) {
@@ -210,12 +193,10 @@ func TestSendEnd_LogsErrorOnFailure(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{
+	SendEnd(config.HealthCheck{
 		Type: http.MethodPost,
 		End:  config.Url{Url: "http://example.com/end"},
 	})
-
-	SendEnd()
 }
 
 func TestSendFailure_LogsErrorOnFailure(t *testing.T) {
@@ -227,12 +208,10 @@ func TestSendFailure_LogsErrorOnFailure(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{
+	SendFailure(config.HealthCheck{
 		Type:    http.MethodPost,
 		Failure: config.Url{Url: "http://example.com/failure"},
 	})
-
-	SendFailure()
 }
 
 func TestSendHttpRequest_HttpClientErrorReturnsError(t *testing.T) {
@@ -240,9 +219,7 @@ func TestSendHttpRequest_HttpClientErrorReturnsError(t *testing.T) {
 		return nil, fmt.Errorf("connection refused")
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
-
-	err := sendHttpRequest(config.Url{Url: "http://example.com/unreachable"})
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{Url: "http://example.com/unreachable"})
 	if err == nil {
 		t.Fatal("expected transport error, got nil")
 	}
@@ -252,9 +229,8 @@ func TestSendHttpRequest_HttpClientErrorReturnsError(t *testing.T) {
 }
 
 func TestSendHttpRequest_InvalidURLReturnsError(t *testing.T) {
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
 
-	err := sendHttpRequest(config.Url{Url: "://invalid"})
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{Url: "://invalid"})
 	if err == nil {
 		t.Fatal("expected url parse error, got nil")
 	}
@@ -271,9 +247,7 @@ func TestSendHttpRequest_ParamsIncludeBoolFalse(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
-
-	err := sendHttpRequest(config.Url{
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{
 		Url:    "http://example.com/bool",
 		Params: map[string]any{"flag": false},
 	})
@@ -296,9 +270,7 @@ func TestSendHttpRequest_ParamsIncludeDefaultType(t *testing.T) {
 		}, nil
 	})
 
-	loadHealthcheckConfig(t, config.HealthCheck{Type: http.MethodPost})
-
-	err := sendHttpRequest(config.Url{
+	err := sendHttpRequest(loadHealthcheckConfig(t, config.HealthCheck{}), config.Url{
 		Url:    "http://example.com/default",
 		Params: map[string]any{"arr": []string{"a", "b"}},
 	})

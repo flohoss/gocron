@@ -16,26 +16,25 @@ import (
 
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
-func SendStart() {
-	if err := sendHttpRequest(config.GetHealthcheck().Start); err != nil {
+func SendStart(hc config.HealthCheck) {
+	if err := sendHttpRequest(hc, hc.Start); err != nil {
 		slog.Error("Failed to send healthcheck start event", "err", err.Error())
 	}
 }
 
-func SendEnd() {
-	if err := sendHttpRequest(config.GetHealthcheck().End); err != nil {
+func SendEnd(hc config.HealthCheck) {
+	if err := sendHttpRequest(hc, hc.End); err != nil {
 		slog.Error("Failed to send healthcheck end event", "err", err.Error())
 	}
 }
 
-func SendFailure() {
-	if err := sendHttpRequest(config.GetHealthcheck().Failure); err != nil {
+func SendFailure(hc config.HealthCheck) {
+	if err := sendHttpRequest(hc, hc.Failure); err != nil {
 		slog.Error("Failed to send healthcheck failure event", "err", err.Error())
 	}
 }
 
-func sendHttpRequest(u config.Url) error {
-	hc := config.GetHealthcheck()
+func sendHttpRequest(hc config.HealthCheck, u config.Url) error {
 	if u.Url == "" {
 		return nil
 	}
