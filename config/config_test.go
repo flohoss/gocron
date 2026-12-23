@@ -16,29 +16,30 @@ func ptr[T any](v T) *T {
 	return &v
 }
 
-func setConfigForTest(t *testing.T, testCfg GlobalConfig) {
+var testStore *Store
+
+func setConfigForTest(t *testing.T, testCfg Config) *Store {
 	t.Helper()
 
-	mu.Lock()
-	previous := cfg
-	cfg = testCfg
-	mu.Unlock()
-
-	t.Cleanup(func() {
-		mu.Lock()
-		cfg = previous
-		mu.Unlock()
-	})
+	s := &Store{filePath: DefaultConfigFile, cfg: testCfg}
+	previous := testStore
+	testStore = s
+	t.Cleanup(func() { testStore = previous })
+	return s
 }
 
-func TestSetConfigFilePath_UsesDefaultWhenEmpty(t *testing.T) {
-	previous := GetConfigFilePath()
-	t.Cleanup(func() { SetConfigFilePath(previous) })
+func loadTestConfig(v *viper.Viper) error {
+	s := NewStore("")
+	if err := s.Load(v); err != nil {
+		return err
+	}
+	testStore = s
+	return nil
+}
 
-	SetConfigFilePath("")
-
-	expected := filepath.Clean(GetDefaultConfigFile())
-	if got := GetConfigFilePath(); got != expected {
+func TestNewStore_UsesDefaultWhenEmpty(t *testing.T) {
+	expected := filepath.Clean(DefaultConfigFile)
+	if got := NewStore("").File(); got != expected {
 		t.Fatalf("unexpected default config file path: got %q want %q", got, expected)
 	}
 }
@@ -67,66 +68,66 @@ func TestTerminalSettingsHydrate_PopulatesAllowedArgsMap(t *testing.T) {
 }
 
 func TestEnableAndDisableAllJobs(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "a", Disabled: true},
 			{Name: "b", Disabled: false},
 		},
 	})
 
-	EnableAllJobs()
-	jobs := GetJobs()
+	testStore.EnableAllJobs()
+	jobs := testStore.Jobs()
 	if jobs[0].Disabled || jobs[1].Disabled {
 		t.Fatalf("expected all jobs enabled, got: %#v", jobs)
 	}
 
-	DisableAllJobs()
-	jobs = GetJobs()
+	testStore.DisableAllJobs()
+	jobs = testStore.Jobs()
 	if !jobs[0].Disabled || !jobs[1].Disabled {
 		t.Fatalf("expected all jobs disabled, got: %#v", jobs)
 	}
 }
 
 func TestEnableScheduledAndNonScheduledJobs(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "scheduled", DisableCron: false},
 			{Name: "manual", DisableCron: true},
 		},
 	})
 
-	EnableScheduledJobs()
-	jobs := GetJobs()
+	testStore.EnableScheduledJobs()
+	jobs := testStore.Jobs()
 	if jobs[0].Disabled || !jobs[1].Disabled {
 		t.Fatalf("expected only scheduled jobs enabled, got: %#v", jobs)
 	}
 
-	EnableNonScheduledJobs()
-	jobs = GetJobs()
+	testStore.EnableNonScheduledJobs()
+	jobs = testStore.Jobs()
 	if !jobs[0].Disabled || jobs[1].Disabled {
 		t.Fatalf("expected only non-scheduled jobs enabled, got: %#v", jobs)
 	}
 }
 
 func TestToggleDisabledJob(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{{Name: "job-a", Disabled: false}},
 	})
 
-	if err := ToggleDisabledJob("job-a"); err != nil {
+	if err := testStore.ToggleDisabledJob("job-a"); err != nil {
 		t.Fatalf("expected no error toggling existing job, got: %v", err)
 	}
-	if !GetJobs()[0].Disabled {
+	if !testStore.Jobs()[0].Disabled {
 		t.Fatal("expected job to be disabled after toggle")
 	}
 
-	if err := ToggleDisabledJob("missing"); err == nil {
+	if err := testStore.ToggleDisabledJob("missing"); err == nil {
 		t.Fatal("expected error toggling missing job")
 	}
 }
 
 func TestGetEnvsForJob_MergesDefaultsAndOverrides(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{
 			Envs: []Env{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}},
 		},
@@ -140,7 +141,7 @@ func TestGetEnvsForJob_MergesDefaultsAndOverrides(t *testing.T) {
 		Name: "job-1",
 		Envs: []Env{{Key: "B", Value: "3"}, {Key: "C", Value: "4"}},
 	}
-	envs := GetEnvsForJob(&job)
+	envs := testStore.EnvsForJob(&job)
 
 	expectedOrder := []string{"A", "B", "C"}
 	if !reflect.DeepEqual(envs.Order, expectedOrder) {
@@ -166,16 +167,16 @@ func TestEnvKeyValidation_KeepsValueExpansionWorking(t *testing.T) {
 		},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected env keys to pass validation, got: %v", err)
 	}
 
-	job := GetJobByName("env-expansion-job")
+	job := testStore.JobByName("env-expansion-job")
 	if job == nil {
 		t.Fatal("expected the job to be loaded")
 	}
 
-	envs := GetEnvsForJob(job)
+	envs := testStore.EnvsForJob(job)
 	expected := map[string]string{
 		"BACKUP_DIR":     "/srv/backups/nightly",
 		"RETENTION_DAYS": "7",
@@ -189,7 +190,7 @@ func TestEnvKeyValidation_KeepsValueExpansionWorking(t *testing.T) {
 }
 
 func TestGetCommandsForJob_IncludesPreAndPostCommands(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{
 			PreCommands:  []string{"pre-1", "pre-2"},
 			PostCommands: []string{"post-1"},
@@ -204,7 +205,7 @@ func TestGetCommandsForJob_IncludesPreAndPostCommands(t *testing.T) {
 		Name:     "job-1",
 		Commands: []string{"run-1", "run-2"},
 	}
-	commands := GetCommandsForJob(&job)
+	commands := testStore.CommandsForJob(&job)
 	expected := []string{"pre-1", "pre-2", "run-1", "run-2", "post-1"}
 
 	if !reflect.DeepEqual(commands, expected) {
@@ -213,73 +214,73 @@ func TestGetCommandsForJob_IncludesPreAndPostCommands(t *testing.T) {
 }
 
 func TestGetJobsCron_UsesJobCronOrDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Cron: "0 3 * * *"},
 	})
 
 	jobWithCron := Job{Name: "with-cron", Cron: "0 1 * * *"}
-	if got := GetJobsCron(&jobWithCron); got != "0 1 * * *" {
+	if got := testStore.CronForJob(&jobWithCron); got != "0 1 * * *" {
 		t.Fatalf("unexpected cron for job with explicit cron: %q", got)
 	}
 
 	jobWithoutCron := Job{Name: "without-cron"}
-	if got := GetJobsCron(&jobWithoutCron); got != "0 3 * * *" {
+	if got := testStore.CronForJob(&jobWithoutCron); got != "0 3 * * *" {
 		t.Fatalf("unexpected cron fallback to default: %q", got)
 	}
 }
 
 func TestGetTimeoutForJob_UsesJobTimeoutOrDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Timeout: 10 * time.Second},
 	})
 
 	jobWithTimeout := Job{Name: "with-timeout", Timeout: ptr(90 * time.Second)}
-	if got := GetTimeoutForJob(&jobWithTimeout); got != 90*time.Second {
+	if got := testStore.TimeoutForJob(&jobWithTimeout); got != 90*time.Second {
 		t.Fatalf("unexpected timeout for job with explicit timeout: %v", got)
 	}
 
 	jobWithoutTimeout := Job{Name: "without-timeout"}
-	if got := GetTimeoutForJob(&jobWithoutTimeout); got != 10*time.Second {
+	if got := testStore.TimeoutForJob(&jobWithoutTimeout); got != 10*time.Second {
 		t.Fatalf("unexpected timeout fallback to default: %v", got)
 	}
 }
 
 func TestGetTimeoutForJob_ReturnsZeroWhenNeitherSet(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
 	job := Job{Name: "no-timeout"}
-	if got := GetTimeoutForJob(&job); got != 0 {
+	if got := testStore.TimeoutForJob(&job); got != 0 {
 		t.Fatalf("expected 0 timeout when neither job nor default set, got %v", got)
 	}
 }
 
 func TestGetRetriesForJob_UsesJobRetriesOrDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Retries: 1},
 	})
 
 	jobWithRetries := Job{Name: "with-retries", Retries: ptr(3)}
-	if got := GetRetriesForJob(&jobWithRetries); got != 3 {
+	if got := testStore.RetriesForJob(&jobWithRetries); got != 3 {
 		t.Fatalf("unexpected retries for job with explicit retries: %d", got)
 	}
 
 	jobWithoutRetries := Job{Name: "without-retries"}
-	if got := GetRetriesForJob(&jobWithoutRetries); got != 1 {
+	if got := testStore.RetriesForJob(&jobWithoutRetries); got != 1 {
 		t.Fatalf("unexpected retries fallback to default: %d", got)
 	}
 }
 
 func TestGetRetriesForJob_ReturnsZeroWhenNeitherSet(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
 	job := Job{Name: "no-retries"}
-	if got := GetRetriesForJob(&job); got != 0 {
+	if got := testStore.RetriesForJob(&job); got != 0 {
 		t.Fatalf("expected 0 retries when neither job nor default set, got %d", got)
 	}
 }
 
 func TestGetAllCrons_GroupsJobsAndSkipsDisabledCron(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Cron: "0 5 * * *"},
 		Jobs: []Job{
 			{Name: "job-a", Cron: "0 1 * * *", DisableCron: false},
@@ -289,7 +290,7 @@ func TestGetAllCrons_GroupsJobsAndSkipsDisabledCron(t *testing.T) {
 		},
 	})
 
-	crons := GetAllCrons()
+	crons := testStore.AllCrons()
 
 	if len(crons) != 2 {
 		t.Fatalf("unexpected cron group count: got %d want 2", len(crons))
@@ -320,17 +321,13 @@ func TestGetAllCrons_GroupsJobsAndSkipsDisabledCron(t *testing.T) {
 }
 
 func TestLoadRepoConfigFile_ValidatesAndParses(t *testing.T) {
-	prevPath := GetConfigFilePath()
 	prevTZ, hadTZ := os.LookupEnv("TZ")
-
 	t.Cleanup(func() {
-		SetConfigFilePath(prevPath)
 		if hadTZ {
 			_ = os.Setenv("TZ", prevTZ)
 		} else {
 			_ = os.Unsetenv("TZ")
 		}
-		viper.Reset()
 	})
 
 	repoConfig := filepath.Join("..", "config", "config.example.yaml")
@@ -344,11 +341,11 @@ func TestLoadRepoConfigFile_ValidatesAndParses(t *testing.T) {
 		t.Fatalf("failed to read repo config: %v", err)
 	}
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("repo config should validate, got: %v", err)
 	}
 
-	jobs := GetJobs()
+	jobs := testStore.Jobs()
 	if len(jobs) == 0 {
 		t.Fatal("expected jobs from repo config, got none")
 	}
@@ -377,23 +374,22 @@ func TestLoadRepoConfigFile_ValidatesAndParses(t *testing.T) {
 }
 
 func TestNew_CreatesAndLoadsDefaultStarterJobs(t *testing.T) {
-	prevPath := GetConfigFilePath()
 	prevTZ, hadTZ := os.LookupEnv("TZ")
-
 	t.Cleanup(func() {
-		SetConfigFilePath(prevPath)
 		if hadTZ {
 			_ = os.Setenv("TZ", prevTZ)
 		} else {
 			_ = os.Unsetenv("TZ")
 		}
-		viper.Reset()
 	})
 
-	viper.Reset()
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 
-	New(configPath)
+	store, err := New(configPath)
+	if err != nil {
+		t.Fatalf("expected config to load, got error: %v", err)
+	}
+	testStore = store
 
 	if _, err := os.Stat(configPath); err != nil {
 		t.Fatalf("expected config file to be created, got error: %v", err)
@@ -408,67 +404,53 @@ func TestNew_CreatesAndLoadsDefaultStarterJobs(t *testing.T) {
 		t.Fatal("expected the created config to equal the embedded example config")
 	}
 
-	jobs := GetJobs()
+	jobs := testStore.Jobs()
 	if len(jobs) != 5 {
 		t.Fatalf("unexpected number of loaded default jobs: got %d want 5", len(jobs))
 	}
 
-	if got := GetDBLocation(); got != filepath.Dir(configPath) {
+	if got := testStore.DBLocation(); got != filepath.Dir(configPath) {
 		t.Fatalf("unexpected default db location: got %q want %q", got, filepath.Dir(configPath))
 	}
-	if got := GetDBName(); got != "db.sqlite" {
+	if got := testStore.DBName(); got != "db.sqlite" {
 		t.Fatalf("unexpected default db name: got %q want %q", got, "db.sqlite")
 	}
 }
 
 func TestGetDBLocation_UsesConfiguredLocation(t *testing.T) {
-	previous := GetConfigFilePath()
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	SetConfigFilePath(configPath)
-	t.Cleanup(func() { SetConfigFilePath(previous) })
-
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Location: "./custom-db"}})
-	if got := GetDBLocation(); got != filepath.Join(filepath.Dir(configPath), "custom-db") {
+	testStore = &Store{filePath: configPath, cfg: Config{DB: DBSettings{Location: "./custom-db"}}}
+	if got := testStore.DBLocation(); got != filepath.Join(filepath.Dir(configPath), "custom-db") {
 		t.Fatalf("unexpected db location: %q", got)
 	}
 }
 
 func TestGetDBLocation_UsesConfiguredAbsoluteLocation(t *testing.T) {
 	absolute := filepath.Join(t.TempDir(), "db")
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Location: absolute}})
-	if got := GetDBLocation(); got != filepath.Clean(absolute) {
+	setConfigForTest(t, Config{DB: DBSettings{Location: absolute}})
+	if got := testStore.DBLocation(); got != filepath.Clean(absolute) {
 		t.Fatalf("unexpected absolute db location: %q", got)
 	}
 }
 
 func TestGetDBName_UsesConfiguredName(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Name: "jobs.sqlite3"}})
-	if got := GetDBName(); got != "jobs.sqlite3" {
+	setConfigForTest(t, Config{DB: DBSettings{Name: "jobs.sqlite3"}})
+	if got := testStore.DBName(); got != "jobs.sqlite3" {
 		t.Fatalf("unexpected db name: %q", got)
 	}
 }
 
 func TestGetDBName_NormalizesToFileName(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Name: "nested/path/jobs.sqlite"}})
-	if got := GetDBName(); got != "jobs.sqlite" {
+	setConfigForTest(t, Config{DB: DBSettings{Name: "nested/path/jobs.sqlite"}})
+	if got := testStore.DBName(); got != "jobs.sqlite" {
 		t.Fatalf("unexpected normalized db name: %q", got)
 	}
 }
 
-func TestGetDefaultConfigFolder(t *testing.T) {
-	if got := GetDefaultConfigFolder(); got == "" {
-		t.Fatal("expected non-empty default config folder")
-	}
-}
-
-func TestGetConfigFolderPath_ReflectsSetPath(t *testing.T) {
-	previous := GetConfigFilePath()
-	t.Cleanup(func() { SetConfigFilePath(previous) })
-
-	SetConfigFilePath("./tmp-folder-test/my-config.yaml")
-	folder := GetConfigFolderPath()
-	if folder == "" {
-		t.Fatal("expected non-empty config folder path")
+func TestStoreFolder_ReflectsFilePath(t *testing.T) {
+	store := NewStore("./tmp-folder-test/my-config.yaml")
+	if folder := store.Folder(); folder != filepath.Join("tmp-folder-test") {
+		t.Fatalf("unexpected config folder path: %q", folder)
 	}
 }
 
@@ -487,11 +469,11 @@ func TestGetLogLevel_AllValues(t *testing.T) {
 	for _, tc := range cases {
 		v := baseConfig()
 		v.Set("log_level", tc.level)
-		if err := ValidateAndLoadConfig(v); err != nil {
+		if err := loadTestConfig(v); err != nil {
 			t.Fatalf("log_level %q should be accepted, got: %v", tc.level, err)
 		}
 
-		if got := GetLogLevel(); got != tc.want {
+		if got := testStore.LogLevel(); got != tc.want {
 			t.Errorf("GetLogLevel(%q) = %v, want %v", tc.level, got, tc.want)
 		}
 	}
@@ -501,7 +483,7 @@ func TestValidateAndLoadConfig_RejectsUnknownLogLevel(t *testing.T) {
 	v := baseConfig()
 	v.Set("log_level", "verbose")
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected an error for an unknown log level, got nil")
 	}
@@ -511,10 +493,10 @@ func TestValidateAndLoadConfig_RejectsUnknownLogLevel(t *testing.T) {
 }
 
 func TestGetServer_FormatsAddressAndPort(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Server: ServerSettings{Address: "127.0.0.1", Port: 9000},
 	})
-	if got := GetServer(); got != "127.0.0.1:9000" {
+	if got := testStore.Server(); got != "127.0.0.1:9000" {
 		t.Fatalf("unexpected server string: %q", got)
 	}
 }
@@ -525,9 +507,9 @@ func TestGetLocation_ResolvesConfiguredZone(t *testing.T) {
 		t.Fatalf("failed to load test location: %v", err)
 	}
 
-	setConfigForTest(t, GlobalConfig{TimeZone: berlin})
+	setConfigForTest(t, Config{TimeZone: berlin})
 
-	if got := GetLocation().String(); got != "Europe/Berlin" {
+	if got := testStore.Location().String(); got != "Europe/Berlin" {
 		t.Fatalf("expected Europe/Berlin, got %q", got)
 	}
 }
@@ -535,11 +517,11 @@ func TestGetLocation_ResolvesConfiguredZone(t *testing.T) {
 func TestValidateAndLoadConfig_ParsesTimezone(t *testing.T) {
 	v := baseConfig()
 	v.Set("time_zone", "Europe/Berlin")
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	if got := GetLocation().String(); got != "Europe/Berlin" {
+	if got := testStore.Location().String(); got != "Europe/Berlin" {
 		t.Fatalf("expected Europe/Berlin, got %q", got)
 	}
 }
@@ -548,7 +530,7 @@ func TestValidateAndLoadConfig_RejectsUnknownTimezone(t *testing.T) {
 	v := baseConfig()
 	v.Set("time_zone", "Mars/Olympus_Mons")
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected an error for an unknown time zone, got nil")
 	}
@@ -571,7 +553,7 @@ func TestValidateAndLoadConfig_ExportsTimezone(t *testing.T) {
 
 	v := baseConfig()
 	v.Set("time_zone", "Europe/Berlin")
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
@@ -581,9 +563,9 @@ func TestValidateAndLoadConfig_ExportsTimezone(t *testing.T) {
 }
 
 func TestGetLocation_UsesSystemDefaultWhenUnset(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
-	if got := GetLocation(); got != time.Local {
+	if got := testStore.Location(); got != time.Local {
 		t.Fatalf("expected time.Local when no zone is configured, got %v", got)
 	}
 }
@@ -610,14 +592,14 @@ func TestValidateAndLoadConfig_LeavesTimezoneUnsetWhenAbsent(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
 	if got := os.Getenv("TZ"); got != "America/New_York" {
 		t.Fatalf("expected the container zone to survive an absent time_zone, got %q", got)
 	}
-	if got := GetLocation(); got != time.Local {
+	if got := testStore.Location(); got != time.Local {
 		t.Fatalf("expected the system default location, got %v", got)
 	}
 }
@@ -627,54 +609,54 @@ func TestValidateAndLoadConfig_LeavesTimezoneUnsetWhenAbsent(t *testing.T) {
 func TestLogLevelVar_FollowsConfigReload(t *testing.T) {
 	v := baseConfig()
 	v.Set("log_level", "info")
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	if got := LogLevelVar().Level(); got != slog.LevelInfo {
+	if got := testStore.LogLevelVar().Level(); got != slog.LevelInfo {
 		t.Fatalf("expected INFO after load, got %v", got)
 	}
 
 	v.Set("log_level", "debug")
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to reload config: %v", err)
 	}
 
-	if got := LogLevelVar().Level(); got != slog.LevelDebug {
+	if got := testStore.LogLevelVar().Level(); got != slog.LevelDebug {
 		t.Fatalf("expected DEBUG after reload, got %v", got)
 	}
 }
 
 func TestGetHealthcheck_ReturnsConfigValue(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
-		Healthcheck: HealthCheck{Type: "GET"},
+	setConfigForTest(t, Config{
+		HealthCheck: HealthCheck{Type: "GET"},
 	})
-	if got := GetHealthcheck().Type; got != "GET" {
+	if got := testStore.Healthcheck().Type; got != "GET" {
 		t.Fatalf("unexpected healthcheck type: %q", got)
 	}
 }
 
 func TestGetTrustedProxies_ReturnsConfiguredEntries(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Server: ServerSettings{TrustedProxies: []string{"10.0.0.0/8"}},
 	})
-	if got := GetTrustedProxies(); len(got) != 1 || got[0] != "10.0.0.0/8" {
+	if got := testStore.TrustedProxies(); len(got) != 1 || got[0] != "10.0.0.0/8" {
 		t.Fatalf("unexpected trusted proxies: %v", got)
 	}
 }
 
 // An unset cors block must stay permissive so existing deployments keep working.
 func TestGetCORSSettings_DefaultsToWildcardOrigin(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
-	settings := GetCORSSettings()
+	settings := testStore.CORS()
 	if len(settings.AllowOrigins) != 1 || settings.AllowOrigins[0] != "*" {
 		t.Fatalf("expected wildcard origin default, got %v", settings.AllowOrigins)
 	}
 }
 
 func TestGetCORSSettings_UsesConfiguredValues(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Server: ServerSettings{
 			CORS: CORSSettings{
 				AllowOrigins: []string{"https://example.com"},
@@ -682,56 +664,47 @@ func TestGetCORSSettings_UsesConfiguredValues(t *testing.T) {
 		},
 	})
 
-	settings := GetCORSSettings()
+	settings := testStore.CORS()
 	if len(settings.AllowOrigins) != 1 || settings.AllowOrigins[0] != "https://example.com" {
 		t.Fatalf("unexpected origins: %v", settings.AllowOrigins)
 	}
 }
 
 func TestGetRateLimitSettings_DefaultsToDisabled(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{Server: ServerSettings{}})
+	setConfigForTest(t, Config{Server: ServerSettings{}})
 
-	if GetRateLimitSettings().Enabled {
+	if testStore.RateLimit().Enabled {
 		t.Fatal("expected rate limiting to be disabled by default")
 	}
 }
 
 func TestGetRateLimitSettings_ReturnsConfiguredValues(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Server: ServerSettings{
 			RateLimit: RateLimitSettings{Enabled: true, Rate: 5, Burst: 10},
 		},
 	})
 
-	settings := GetRateLimitSettings()
+	settings := testStore.RateLimit()
 	if !settings.Enabled || settings.Rate != 5 || settings.Burst != 10 {
 		t.Fatalf("unexpected rate limit settings: %+v", settings)
 	}
 }
 
 func TestGetDeleteRunsAfterDays_ReturnsConfigValue(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DeleteRunsAfterDays: 14})
-	if got := GetDeleteRunsAfterDays(); got != 14 {
+	setConfigForTest(t, Config{DeleteRunsAfterDays: 14})
+	if got := testStore.DeleteRunsAfterDays(); got != 14 {
 		t.Fatalf("unexpected delete runs after days: %d", got)
 	}
 }
 
 func TestGetTerminalSettings_ReturnsConfigValue(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Terminal: TerminalSettings{AllowAllCommands: true},
 	})
-	if !GetTerminalSettings().AllowAllCommands {
+	if !testStore.TerminalSettings().AllowAllCommands {
 		t.Fatal("expected allow_all_commands to be true")
 	}
-}
-
-func TestConfigLoaded_ReturnsFalseWhenNotLoaded(t *testing.T) {
-	// Before New() is called in a fresh viper state, ConfigLoaded returns false
-	v := viper.New()
-	_ = v
-	// ConfigLoaded checks the global viper instance; it should be false unless New() was called
-	// Just verify it returns a bool without panicking
-	_ = ConfigLoaded()
 }
 
 func TestSlugifyJobName(t *testing.T) {
@@ -765,11 +738,11 @@ func TestValidateAndLoadConfig_AssignsJobSlug(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
 
-	jobs := GetJobs()
+	jobs := testStore.Jobs()
 	if len(jobs) != 1 {
 		t.Fatalf("expected one job, got %d", len(jobs))
 	}
@@ -794,7 +767,7 @@ func TestValidateAndLoadConfig_RejectsDuplicateJobSlug(t *testing.T) {
 		},
 	})
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected duplicate slug validation error, got nil")
 	}
@@ -814,7 +787,7 @@ func TestValidateAndLoadConfig_RejectsInvalidDuration(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected unmarshal error for invalid duration, got nil")
 	}
@@ -831,7 +804,7 @@ func TestValidateAndLoadConfig_RejectsNegativeTimeout(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for negative timeout, got nil")
 	}
@@ -848,11 +821,11 @@ func TestValidateAndLoadConfig_AcceptsValidDuration(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
 
-	jobs := GetJobs()
+	jobs := testStore.Jobs()
 	if jobs[0].Timeout == nil || *jobs[0].Timeout != 90*time.Second {
 		t.Fatalf("expected 90s timeout, got %v", jobs[0].Timeout)
 	}
@@ -869,7 +842,7 @@ func TestValidateAndLoadConfig_RejectsInvalidCron(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for invalid cron, got nil")
 	}
@@ -886,7 +859,7 @@ func TestValidateAndLoadConfig_AcceptsValidCron(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
 }
@@ -902,10 +875,10 @@ func TestValidateAndLoadConfig_AcceptsValidTrustedProxies(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
-	if got := GetTrustedProxies(); len(got) != 2 {
+	if got := testStore.TrustedProxies(); len(got) != 2 {
 		t.Fatalf("expected 2 trusted proxies, got %v", got)
 	}
 }
@@ -921,7 +894,7 @@ func TestValidateAndLoadConfig_RejectsInvalidTrustedProxyCIDR(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err == nil {
+	if err := loadTestConfig(v); err == nil {
 		t.Fatal("expected validation error for invalid CIDR, got nil")
 	}
 }
@@ -931,11 +904,11 @@ func TestValidateAndLoadConfig_SplitsStringEnvOverrideForTrustedProxies(t *testi
 
 	v := bindEnvKeys(baseConfig())
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	proxies := GetTrustedProxies()
+	proxies := testStore.TrustedProxies()
 	if len(proxies) != 2 || proxies[0] != "10.0.0.0/8" || proxies[1] != "192.168.0.0/16" {
 		t.Fatalf("expected split trusted proxies, got %v", proxies)
 	}
@@ -946,11 +919,11 @@ func TestValidateAndLoadConfig_SplitsStringEnvOverrideForCORSOrigins(t *testing.
 
 	v := bindEnvKeys(baseConfig())
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	origins := GetCORSSettings().AllowOrigins
+	origins := testStore.CORS().AllowOrigins
 	if len(origins) != 2 || origins[1] != "https://b.example.com" {
 		t.Fatalf("expected split cors origins, got %v", origins)
 	}
@@ -961,11 +934,11 @@ func TestValidateAndLoadConfig_EmptyStringEnvOverrideYieldsEmptyList(t *testing.
 
 	v := bindEnvKeys(baseConfig())
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	if got := GetTrustedProxies(); len(got) != 0 {
+	if got := testStore.TrustedProxies(); len(got) != 0 {
 		t.Fatalf("expected empty effective trusted proxies, got %v", got)
 	}
 }
@@ -993,23 +966,23 @@ func TestValidateAndLoadConfig_AppliesEnvOverridesWithoutFileKeys(t *testing.T) 
 
 	v := bindEnvKeys(baseConfig())
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	if got := GetLogLevel(); got != slog.LevelDebug {
+	if got := testStore.LogLevel(); got != slog.LevelDebug {
 		t.Fatalf("expected debug log level, got %v", got)
 	}
-	if got := GetDeleteRunsAfterDays(); got != 3 {
+	if got := testStore.DeleteRunsAfterDays(); got != 3 {
 		t.Fatalf("expected 3 delete runs days, got %v", got)
 	}
-	if got := GetAppUrl(); got != "https://x.example.com" {
+	if got := testStore.AppURL(); got != "https://x.example.com" {
 		t.Fatalf("expected app url override, got %q", got)
 	}
-	if got := GetHealthcheck().Type; got != "GET" {
+	if got := testStore.Healthcheck().Type; got != "GET" {
 		t.Fatalf("expected healthcheck type override, got %q", got)
 	}
-	if got := GetAuth().OIDC.ClientSecret; got != "injected-secret" {
+	if got := testStore.Auth().OIDC.ClientSecret; got != "injected-secret" {
 		t.Fatalf("expected client secret override, got %q", got)
 	}
 }
@@ -1028,7 +1001,7 @@ func TestValidateAndLoadConfig_RejectsEnabledRateLimitWithoutRate(t *testing.T) 
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err == nil {
+	if err := loadTestConfig(v); err == nil {
 		t.Fatal("expected validation error for rate limit without rate, got nil")
 	}
 }
@@ -1046,11 +1019,11 @@ func TestValidateAndLoadConfig_AcceptsEnabledRateLimit(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
 
-	settings := GetRateLimitSettings()
+	settings := testStore.RateLimit()
 	if !settings.Enabled || settings.Rate != 12 || settings.Burst != 24 {
 		t.Fatalf("unexpected rate limit settings: %+v", settings)
 	}
@@ -1068,11 +1041,11 @@ func TestValidateAndLoadConfig_ParsesTimeoutAndRetries(t *testing.T) {
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid config, got: %v", err)
 	}
 
-	jobs := GetJobs()
+	jobs := testStore.Jobs()
 	if jobs[0].Timeout == nil || *jobs[0].Timeout != 90*time.Second {
 		t.Fatalf("expected 90s timeout, got %v", jobs[0].Timeout)
 	}
@@ -1082,14 +1055,14 @@ func TestValidateAndLoadConfig_ParsesTimeoutAndRetries(t *testing.T) {
 }
 
 func TestGetJobByName_MatchesBySlug(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "Nightly Backup", Slug: "nightly-backup"},
 			{Name: "Daily Report", Slug: "daily-report"},
 		},
 	})
 
-	job := GetJobByName("nightly-backup")
+	job := testStore.JobByName("nightly-backup")
 	if job == nil {
 		t.Fatal("expected job for slug nightly-backup, got nil")
 	}
@@ -1099,13 +1072,13 @@ func TestGetJobByName_MatchesBySlug(t *testing.T) {
 }
 
 func TestGetJobByName_MatchesByNameCaseInsensitive(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "Nightly Backup", Slug: "nightly-backup"},
 		},
 	})
 
-	job := GetJobByName("NIGHTLY BACKUP")
+	job := testStore.JobByName("NIGHTLY BACKUP")
 	if job == nil {
 		t.Fatal("expected job for name NIGHTLY BACKUP, got nil")
 	}
@@ -1115,21 +1088,21 @@ func TestGetJobByName_MatchesByNameCaseInsensitive(t *testing.T) {
 }
 
 func TestGetJobByName_ReturnsNilWhenNotFound(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "Nightly Backup", Slug: "nightly-backup"},
 		},
 	})
 
-	if job := GetJobByName("nonexistent"); job != nil {
+	if job := testStore.JobByName("nonexistent"); job != nil {
 		t.Fatalf("expected nil for nonexistent job, got %#v", job)
 	}
 }
 
 func TestGetJobByName_ReturnsNilWhenNoJobs(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
-	if job := GetJobByName("anything"); job != nil {
+	if job := testStore.JobByName("anything"); job != nil {
 		t.Fatalf("expected nil for empty jobs, got %#v", job)
 	}
 }
@@ -1153,11 +1126,11 @@ func TestValidateAndLoadConfig_AcceptsValidOIDC(t *testing.T) {
 	v.Set("auth.oidc.client_id", "gocron")
 	v.Set("auth.oidc.client_secret", "secret")
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid OIDC config, got: %v", err)
 	}
 
-	settings := GetAuth().OIDC
+	settings := testStore.Auth().OIDC
 	if !settings.Enabled {
 		t.Fatal("expected OIDC to be enabled")
 	}
@@ -1172,7 +1145,7 @@ func TestValidateAndLoadConfig_RejectsOIDCEnabledWithoutProviderFields(t *testin
 	v := baseConfig()
 	v.Set("auth.oidc.enabled", true)
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for incomplete OIDC config, got nil")
 	}
@@ -1194,14 +1167,14 @@ func TestValidateAndLoadConfig_AppliesOIDCDefaults(t *testing.T) {
 	v.Set("auth.oidc.client_id", "gocron")
 	v.Set("auth.oidc.client_secret", "secret")
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid OIDC config, got: %v", err)
 	}
 
 	// Unset optional values stay at their zero value on this path; the viper
 	// defaults registered in New() apply them for real runs, and the auth
 	// service falls back when it reads them.
-	settings := GetAuth().OIDC
+	settings := testStore.Auth().OIDC
 	if settings.SessionTTL != 0 {
 		t.Fatalf("unexpected session ttl: %v", settings.SessionTTL)
 	}
@@ -1218,7 +1191,7 @@ func TestValidateAndLoadConfig_RejectsIssuerWithTrailingSlash(t *testing.T) {
 	v.Set("auth.oidc.client_id", "gocron")
 	v.Set("auth.oidc.client_secret", "secret")
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for trailing slash issuer, got nil")
 	}
@@ -1234,7 +1207,7 @@ func TestValidateAndLoadConfig_ReportsReadableMultipleErrors(t *testing.T) {
 	v.Set("server.address", "not-an-ip")
 	v.Set("server.port", 80)
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error, got nil")
 	}
@@ -1262,14 +1235,14 @@ func TestValidateAndLoadConfig_ReportsReadableMultipleErrors(t *testing.T) {
 }
 
 func TestGetJobByName_PrefersSlugOverName(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "duplicate-slug", Slug: "other-name"},
 			{Name: "other-name", Slug: "duplicate-slug"},
 		},
 	})
 
-	job := GetJobByName("other-name")
+	job := testStore.JobByName("other-name")
 	if job == nil {
 		t.Fatal("expected job matching slug other-name, got nil")
 	}
@@ -1279,56 +1252,56 @@ func TestGetJobByName_PrefersSlugOverName(t *testing.T) {
 }
 
 func TestGetDBName_DefaultsWhenEmpty(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Name: ""}})
-	if got := GetDBName(); got != "db.sqlite" {
+	setConfigForTest(t, Config{DB: DBSettings{Name: ""}})
+	if got := testStore.DBName(); got != "db.sqlite" {
 		t.Fatalf("expected default db name, got %q", got)
 	}
 }
 
 func TestGetDBName_DefaultsWhenDot(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Name: "."}})
-	if got := GetDBName(); got != "db.sqlite" {
+	setConfigForTest(t, Config{DB: DBSettings{Name: "."}})
+	if got := testStore.DBName(); got != "db.sqlite" {
 		t.Fatalf("expected default db name for dot, got %q", got)
 	}
 }
 
 func TestGetDBName_DefaultsWhenSeparatorOnly(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{DB: DBSettings{Name: "/"}})
-	if got := GetDBName(); got != "db.sqlite" {
+	setConfigForTest(t, Config{DB: DBSettings{Name: "/"}})
+	if got := testStore.DBName(); got != "db.sqlite" {
 		t.Fatalf("expected default db name for separator, got %q", got)
 	}
 }
 
 func TestGetAllCrons_SkipsJobsWithEmptyCronAndNoDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "manual-only", Slug: "manual-only"},
 		},
 	})
 
-	crons := GetAllCrons()
+	crons := testStore.AllCrons()
 	if len(crons) != 0 {
 		t.Fatalf("expected no cron groups for job without cron, got %d", len(crons))
 	}
 }
 
 func TestGetAllCrons_SkipsDisabledCronWithEmptyResolvedCron(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		Jobs: []Job{
 			{Name: "no-cron", Slug: "no-cron", DisableCron: true},
 		},
 	})
 
-	crons := GetAllCrons()
+	crons := testStore.AllCrons()
 	if len(crons) != 0 {
 		t.Fatalf("expected no cron groups, got %d", len(crons))
 	}
 }
 
 func TestGetAllCrons_ReturnsEmptyMapWhenNoJobs(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{})
+	setConfigForTest(t, Config{})
 
-	crons := GetAllCrons()
+	crons := testStore.AllCrons()
 	if len(crons) != 0 {
 		t.Fatalf("expected empty cron map, got %d", len(crons))
 	}
@@ -1341,7 +1314,7 @@ func TestValidateAndLoadConfig_RejectsInvalidCORSOrigins(t *testing.T) {
 			v := baseConfig()
 			v.Set("server.cors.allow_origins", []string{origin})
 
-			err := ValidateAndLoadConfig(v)
+			err := loadTestConfig(v)
 			if err == nil {
 				t.Fatalf("expected validation error for origin %q, got nil", origin)
 			}
@@ -1356,7 +1329,7 @@ func TestValidateAndLoadConfig_AcceptsValidCORSOrigins(t *testing.T) {
 	v := baseConfig()
 	v.Set("server.cors.allow_origins", []string{"*", "https://example.com", "http://localhost:5173"})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected valid CORS origins, got: %v", err)
 	}
 }
@@ -1370,7 +1343,7 @@ func TestValidateAndLoadConfig_RejectsMalformedEnvKey(t *testing.T) {
 		"envs":     []map[string]string{{"key": "1INVALID", "value": "x"}},
 	}})
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for malformed env key, got nil")
 	}
@@ -1394,7 +1367,7 @@ func TestValidateAndLoadConfig_AcceptsConventionalEnvKeys(t *testing.T) {
 		},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("expected conventional env keys to pass, got: %v", err)
 	}
 }
@@ -1409,7 +1382,7 @@ func TestValidateAndLoadConfig_RejectsIssuerThatIsNotAURL(t *testing.T) {
 	v.Set("auth.oidc.client_id", "gocron")
 	v.Set("auth.oidc.client_secret", "secret")
 
-	err := ValidateAndLoadConfig(v)
+	err := loadTestConfig(v)
 	if err == nil {
 		t.Fatal("expected validation error for a malformed issuer, got nil")
 	}
@@ -1419,23 +1392,23 @@ func TestValidateAndLoadConfig_RejectsIssuerThatIsNotAURL(t *testing.T) {
 }
 
 func TestGetRetriesForJob_ExplicitZeroOverridesDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Retries: 2},
 	})
 
 	job := Job{Name: "no-retries", Retries: ptr(0)}
-	if got := GetRetriesForJob(&job); got != 0 {
+	if got := testStore.RetriesForJob(&job); got != 0 {
 		t.Fatalf("expected an explicit retries: 0 to win over the default, got %d", got)
 	}
 }
 
 func TestGetTimeoutForJob_ExplicitZeroOverridesDefault(t *testing.T) {
-	setConfigForTest(t, GlobalConfig{
+	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{Timeout: 10 * time.Second},
 	})
 
 	job := Job{Name: "no-timeout", Timeout: ptr(time.Duration(0))}
-	if got := GetTimeoutForJob(&job); got != 0 {
+	if got := testStore.TimeoutForJob(&job); got != 0 {
 		t.Fatalf("expected an explicit timeout: 0s to win over the default, got %v", got)
 	}
 }
@@ -1451,18 +1424,18 @@ func TestValidateAndLoadConfig_KeepsExplicitZeroRetriesAndTimeout(t *testing.T) 
 		"commands": []string{"echo test"},
 	}})
 
-	if err := ValidateAndLoadConfig(v); err != nil {
+	if err := loadTestConfig(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	job := GetJobByName("Explicit Zero Job")
+	job := testStore.JobByName("Explicit Zero Job")
 	if job == nil {
 		t.Fatal("expected the job to be loaded")
 	}
-	if got := GetRetriesForJob(job); got != 0 {
+	if got := testStore.RetriesForJob(job); got != 0 {
 		t.Fatalf("expected retries: 0 from the config file, got %d", got)
 	}
-	if got := GetTimeoutForJob(job); got != 0 {
+	if got := testStore.TimeoutForJob(job); got != 0 {
 		t.Fatalf("expected timeout: 0s from the config file, got %v", got)
 	}
 }

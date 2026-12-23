@@ -4,40 +4,32 @@ import (
 	_ "embed"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 	_ "time/tzdata"
 
-	"github.com/flohoss/gocron/internal/validate"
-	"github.com/flohoss/gocron/pkg/expand"
-	mapstructure "github.com/go-viper/mapstructure/v2"
+	"github.com/go-viper/mapstructure/v2"
 	goslug "github.com/gosimple/slug"
 	"github.com/spf13/viper"
+
+	"github.com/flohoss/gocron/internal/validate"
+	"github.com/flohoss/gocron/pkg/expand"
 )
 
-const defaultConfigFile = "./config/config.yaml"
+const DefaultConfigFile = "./config/config.yaml"
 
 //go:embed config.example.yaml
 var defaultConfig []byte
 
-var cfg GlobalConfig
-var configFile = defaultConfigFile
-var logLevel slog.LevelVar
-
-var mu sync.RWMutex
-
-type GlobalConfig struct {
+type Config struct {
 	LogLevel            slog.Level       `mapstructure:"log_level"`
 	TimeZone            *time.Location   `mapstructure:"time_zone"`
 	DeleteRunsAfterDays int              `mapstructure:"delete_runs_after_days" validate:"gte=0"`
 	DB                  DBSettings       `mapstructure:"db"`
 	Jobs                []Job            `mapstructure:"jobs" validate:"omitempty,dive"`
 	JobDefaults         JobDefaults      `mapstructure:"job_defaults"`
-	Healthcheck         HealthCheck      `mapstructure:"healthcheck" validate:"omitempty"`
+	HealthCheck         HealthCheck      `mapstructure:"healthcheck" validate:"omitempty"`
 	Server              ServerSettings   `mapstructure:"server"`
 	Terminal            TerminalSettings `mapstructure:"terminal" validate:"omitempty"`
 	Software            []Software       `mapstructure:"software" validate:"omitempty,dive"`
@@ -209,216 +201,63 @@ func timeLocationDecodeHookFunc() mapstructure.DecodeHookFunc {
 	})
 }
 
-func New(configFilePath string) {
-	SetConfigFilePath(configFilePath)
-	configFolder := GetConfigFolderPath()
-
-	if err := os.MkdirAll(configFolder, os.ModePerm); err != nil {
-		slog.Error("Failed to create configuration directory", "error", err)
-		os.Exit(1)
-	}
-
-	viper.SetDefault("server.address", "0.0.0.0")
-	viper.SetDefault("server.port", 8156)
-	viper.SetDefault("server.rate_limit.rate", 20)
-
-	for _, key := range envBoundKeys {
-		_ = viper.BindEnv(key)
-	}
-
-	viper.SetConfigFile(configFile)
-	viper.SetEnvPrefix("GC")
-	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
-
-	if err := viper.ReadInConfig(); err != nil {
-		_, notFound := err.(viper.ConfigFileNotFoundError)
-		if !notFound && !os.IsNotExist(err) {
-			slog.Error("Failed to read configuration file", "error", err)
-			os.Exit(1)
-		}
-
-		if err := os.WriteFile(configFile, defaultConfig, 0o644); err != nil {
-			slog.Error("Failed to write example configuration", "error", err)
-			os.Exit(1)
-		}
-
-		if err := viper.ReadInConfig(); err != nil {
-			slog.Error("Failed to read written example configuration", "error", err)
-			os.Exit(1)
-		}
-	}
-
-	viper.AutomaticEnv()
-
-	if err := ValidateAndLoadConfig(viper.GetViper()); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
-}
-
-func ValidateAndLoadConfig(v *viper.Viper) error {
-	var tempCfg GlobalConfig
+func parse(v *viper.Viper) (Config, error) {
+	var parsed Config
 	decodeHook := mapstructure.ComposeDecodeHookFunc(
 		mapstructure.StringToTimeDurationHookFunc(),
 		mapstructure.StringToSliceHookFunc(","),
 		timeLocationDecodeHookFunc(),
 		mapstructure.TextUnmarshallerHookFunc(),
 	)
-	if err := v.Unmarshal(&tempCfg, viper.DecodeHook(decodeHook)); err != nil {
-		return fmt.Errorf("failed to unmarshal configuration: %w", err)
+	if err := v.Unmarshal(&parsed, viper.DecodeHook(decodeHook)); err != nil {
+		return Config{}, fmt.Errorf("failed to unmarshal configuration: %w", err)
 	}
 
-	expand.ExpandEnvStrings(&tempCfg.Healthcheck)
-	tempCfg.Terminal.Hydrate()
+	expand.ExpandEnvStrings(&parsed.HealthCheck)
+	parsed.Terminal.Hydrate()
 
-	seenSlugs := make(map[string]string, len(tempCfg.Jobs))
-	for i := range tempCfg.Jobs {
-		tempCfg.Jobs[i].Slug = slugifyJobName(tempCfg.Jobs[i].Name)
-		if tempCfg.Jobs[i].Slug == "" {
-			return fmt.Errorf("configuration validation failed: jobs[%d].name must produce a non-empty slug", i)
+	seenSlugs := make(map[string]string, len(parsed.Jobs))
+	for i := range parsed.Jobs {
+		parsed.Jobs[i].Slug = slugifyJobName(parsed.Jobs[i].Name)
+		if parsed.Jobs[i].Slug == "" {
+			return Config{}, fmt.Errorf("configuration validation failed: jobs[%d].name must produce a non-empty slug", i)
 		}
-		if previous, exists := seenSlugs[tempCfg.Jobs[i].Slug]; exists {
-			return fmt.Errorf("configuration validation failed: jobs[%d].name slug %q collides with job %q", i, tempCfg.Jobs[i].Slug, previous)
+		if previous, exists := seenSlugs[parsed.Jobs[i].Slug]; exists {
+			return Config{}, fmt.Errorf("configuration validation failed: jobs[%d].name slug %q collides with job %q", i, parsed.Jobs[i].Slug, previous)
 		}
-		seenSlugs[tempCfg.Jobs[i].Slug] = tempCfg.Jobs[i].Name
+		seenSlugs[parsed.Jobs[i].Slug] = parsed.Jobs[i].Name
 	}
 
-	if err := validate.Struct(tempCfg); err != nil {
-		return fmt.Errorf("configuration validation failed:\n%s", err)
+	if err := validate.Struct(parsed); err != nil {
+		return Config{}, fmt.Errorf("configuration validation failed:\n%s", err)
 	}
 
-	if tempCfg.Server.RateLimit.Enabled && tempCfg.Server.RateLimit.Rate <= 0 {
-		return fmt.Errorf("configuration validation failed: server.rate_limit.rate must be greater than 0 when the rate limiter is enabled")
+	if parsed.Server.RateLimit.Enabled && parsed.Server.RateLimit.Rate <= 0 {
+		return Config{}, fmt.Errorf("configuration validation failed: server.rate_limit.rate must be greater than 0 when the rate limiter is enabled")
 	}
 
-	mu.Lock()
-	cfg = tempCfg
-	mu.Unlock()
-
-	logLevel.Set(tempCfg.LogLevel)
-
-	if tempCfg.TimeZone != nil {
-		os.Setenv("TZ", tempCfg.TimeZone.String())
-	}
-
-	if tempCfg.Auth.OIDC.Enabled && tempCfg.Server.AppUrl == "" {
-		slog.Warn("OIDC is enabled without server.app_url; the callback URL is derived from the request")
-	}
-
-	return nil
+	return parsed, nil
 }
 
-func ConfigLoaded() bool {
-	return viper.ConfigFileUsed() != ""
-}
-
-func GetDefaultConfigFolder() string {
-	return filepath.Dir(defaultConfigFile)
-}
-
-func GetDefaultConfigFile() string {
-	return defaultConfigFile
-}
-
-func SetConfigFilePath(file string) {
-	if file == "" {
-		file = defaultConfigFile
-	}
-
-	resolvedFile := filepath.Clean(file)
-	mu.Lock()
-	configFile = resolvedFile
-	mu.Unlock()
-}
-
-func GetConfigFilePath() string {
-	mu.RLock()
-	defer mu.RUnlock()
-	return configFile
-}
-
-func GetConfigFolderPath() string {
-	return filepath.Dir(GetConfigFilePath())
-}
-
-func GetDBLocation() string {
-	mu.RLock()
-	configPath := configFile
-	dbLocation := cfg.DB.Location
-	defer mu.RUnlock()
-
-	baseDir := filepath.Dir(configPath)
-	if dbLocation == "" {
-		return baseDir
-	}
-	if filepath.IsAbs(dbLocation) {
-		return filepath.Clean(dbLocation)
-	}
-
-	return filepath.Clean(filepath.Join(baseDir, dbLocation))
-}
-
-func GetDBName() string {
-	mu.RLock()
-	name := cfg.DB.Name
-	defer mu.RUnlock()
-
-	if name == "" {
-		return "db.sqlite"
-	}
-
-	cleanName := filepath.Base(filepath.Clean(name))
-	if cleanName == "." || cleanName == string(filepath.Separator) {
-		return "db.sqlite"
-	}
-
-	return cleanName
-}
-
-func GetLogLevel() slog.Level {
-	return logLevel.Level()
-}
-
-func LogLevelVar() *slog.LevelVar {
-	return &logLevel
-}
-
-func GetLocation() *time.Location {
-	mu.RLock()
-	defer mu.RUnlock()
-
-	if cfg.TimeZone == nil {
+func (c Config) Location() *time.Location {
+	if c.TimeZone == nil {
 		return time.Local
 	}
 
-	return cfg.TimeZone
+	return c.TimeZone
 }
 
-func GetJobs() []Job {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Jobs
-}
-
-func GetJobByName(name string) *Job {
-	mu.RLock()
-	defer mu.RUnlock()
-	for _, job := range cfg.Jobs {
+func (c Config) JobByName(name string) *Job {
+	for _, job := range c.Jobs {
 		if job.Slug == name || strings.EqualFold(job.Name, name) {
-			return &job
+			jobCopy := job
+			return &jobCopy
 		}
 	}
 	return nil
 }
 
-type OrderedEnvs struct {
-	Order []string
-	Data  map[string]string
-}
-
-func GetEnvsForJob(job *Job) OrderedEnvs {
-	mu.RLock()
-	defer mu.RUnlock()
+func (c Config) EnvsForJob(job *Job) OrderedEnvs {
 	data := make(map[string]string)
 	order := []string{}
 
@@ -429,7 +268,7 @@ func GetEnvsForJob(job *Job) OrderedEnvs {
 		data[key] = value
 	}
 
-	for _, env := range cfg.JobDefaults.Envs {
+	for _, env := range c.JobDefaults.Envs {
 		addEnv(env.Key, env.Value)
 	}
 
@@ -440,135 +279,69 @@ func GetEnvsForJob(job *Job) OrderedEnvs {
 	return OrderedEnvs{Order: order, Data: data}
 }
 
-func GetCommandsForJob(job *Job) []string {
-	mu.RLock()
-	defer mu.RUnlock()
+func (c Config) CommandsForJob(job *Job) []string {
 	commands := []string{}
-
-	commands = append(commands, cfg.JobDefaults.PreCommands...)
+	commands = append(commands, c.JobDefaults.PreCommands...)
 	commands = append(commands, job.Commands...)
-	commands = append(commands, cfg.JobDefaults.PostCommands...)
-
+	commands = append(commands, c.JobDefaults.PostCommands...)
 	return commands
 }
 
-func GetHealthcheck() HealthCheck {
-	mu.RLock()
-	hc := cfg.Healthcheck
-	mu.RUnlock()
-
+func (c Config) ResolvedHealthCheck() HealthCheck {
+	hc := c.HealthCheck
 	if hc.Type == "" {
 		hc.Type = "POST"
 	}
-
 	return hc
 }
 
-func GetSoftware() []Software {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Software
-}
-
-func GetDeleteRunsAfterDays() int {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.DeleteRunsAfterDays
-}
-
-func GetServer() string {
-	mu.RLock()
-	defer mu.RUnlock()
-	return fmt.Sprintf("%s:%d", cfg.Server.Address, cfg.Server.Port)
-}
-
-func GetCORSSettings() CORSSettings {
-	mu.RLock()
-	defer mu.RUnlock()
-
-	settings := cfg.Server.CORS
+func (c Config) CORS() CORSSettings {
+	settings := c.Server.CORS
 	if len(settings.AllowOrigins) == 0 {
 		settings.AllowOrigins = []string{"*"}
 	}
 	return settings
 }
 
-func GetRateLimitSettings() RateLimitSettings {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Server.RateLimit
-}
-
-func GetTrustedProxies() []string {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Server.TrustedProxies
-}
-
-func GetAppUrl() string {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Server.AppUrl
-}
-
-func GetJobsCron(job *Job) string {
-	mu.RLock()
-	defer mu.RUnlock()
-	cron := job.Cron
-	if cron == "" {
-		cron = cfg.JobDefaults.Cron
+func (c Config) CronForJob(job *Job) string {
+	if job.Cron == "" {
+		return c.JobDefaults.Cron
 	}
-	return cron
+	return job.Cron
 }
 
-func GetTimeoutForJob(job *Job) time.Duration {
-	mu.RLock()
-	defer mu.RUnlock()
+func (c Config) TimeoutForJob(job *Job) time.Duration {
 	if job.Timeout != nil {
 		return *job.Timeout
 	}
-	return cfg.JobDefaults.Timeout
+	return c.JobDefaults.Timeout
 }
 
-func GetRetriesForJob(job *Job) int {
-	mu.RLock()
-	defer mu.RUnlock()
+func (c Config) RetriesForJob(job *Job) int {
 	if job.Retries != nil {
 		return *job.Retries
 	}
-	return cfg.JobDefaults.Retries
+	return c.JobDefaults.Retries
 }
 
-func GetAllCrons() map[string][]Job {
-	mu.RLock()
-	defer mu.RUnlock()
-	var cronJobs = make(map[string][]Job)
-	jobs := GetJobs()
-
-	for _, job := range jobs {
+func (c Config) AllCrons() map[string][]Job {
+	cronJobs := make(map[string][]Job)
+	for _, job := range c.Jobs {
 		if job.DisableCron {
 			continue
 		}
-		cron := GetJobsCron(&job)
+		cron := c.CronForJob(&job)
 		if cron == "" {
 			continue
 		}
 		cronJobs[cron] = append(cronJobs[cron], job)
 	}
-
 	return cronJobs
 }
 
-func GetTerminalSettings() TerminalSettings {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Terminal
-}
-
-func GetAuth() AuthSettings {
-	mu.RLock()
-	defer mu.RUnlock()
-	return cfg.Auth
+type OrderedEnvs struct {
+	Order []string
+	Data  map[string]string
 }
 
 func (s *TerminalSettings) Hydrate() {
@@ -581,48 +354,4 @@ func (s *TerminalSettings) Hydrate() {
 			s.AllowedCommands[cmdName] = cmdConfig
 		}
 	}
-}
-
-func EnableAllJobs() {
-	mu.Lock()
-	defer mu.Unlock()
-	for i := range cfg.Jobs {
-		cfg.Jobs[i].Disabled = false
-	}
-}
-
-func DisableAllJobs() {
-	mu.Lock()
-	defer mu.Unlock()
-	for i := range cfg.Jobs {
-		cfg.Jobs[i].Disabled = true
-	}
-}
-
-func EnableScheduledJobs() {
-	mu.Lock()
-	defer mu.Unlock()
-	for i := range cfg.Jobs {
-		cfg.Jobs[i].Disabled = cfg.Jobs[i].DisableCron
-	}
-}
-
-func EnableNonScheduledJobs() {
-	mu.Lock()
-	defer mu.Unlock()
-	for i := range cfg.Jobs {
-		cfg.Jobs[i].Disabled = !cfg.Jobs[i].DisableCron
-	}
-}
-
-func ToggleDisabledJob(name string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	for i, job := range cfg.Jobs {
-		if strings.EqualFold(job.Name, name) {
-			cfg.Jobs[i].Disabled = !cfg.Jobs[i].Disabled
-			return nil
-		}
-	}
-	return fmt.Errorf("job %q not found", name)
 }

@@ -17,7 +17,7 @@ type Options struct {
 func Parse(args []string) (Options, error) {
 	opts := Options{}
 	flagSet := flag.NewFlagSet("gocron", flag.ContinueOnError)
-	flagSet.StringVar(&opts.ConfigFile, "config", config.GetDefaultConfigFile(), "Path to the configuration file")
+	flagSet.StringVar(&opts.ConfigFile, "config", config.DefaultConfigFile, "Path to the configuration file")
 	flagSet.BoolVar(&opts.ShowVersion, "version", false, "Print version information and exit")
 
 	if err := flagSet.Parse(args); err != nil {
