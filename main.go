@@ -14,12 +14,12 @@ import (
 
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/handlers"
+	"github.com/flohoss/gocron/internal/auth"
 	"github.com/flohoss/gocron/internal/buildinfo"
 	"github.com/flohoss/gocron/internal/cli"
 	"github.com/flohoss/gocron/internal/events"
 	"github.com/flohoss/gocron/internal/software"
 	"github.com/flohoss/gocron/services"
-	"github.com/flohoss/gosso/v3"
 )
 
 func main() {
@@ -49,16 +49,14 @@ func main() {
 		os.Exit(1)
 	}
 
-	authService, err := gosso.New(gosso.Options{
+	authService, err := auth.New(auth.Options{
 		Enabled:      config.GetAuth().OIDC.Enabled,
 		IssuerURL:    config.GetAuth().OIDC.IssuerURL,
 		ClientID:     config.GetAuth().OIDC.ClientID,
 		ClientSecret: config.GetAuth().OIDC.ClientSecret,
 		SessionTTL:   config.GetAuth().OIDC.SessionTTL,
 		CookieSecure: config.GetAuth().OIDC.CookieSecure,
-		CookieName:   "gocron_session",
 		AppURL:       config.GetAppUrl(),
-		DB:           js.GetDB(),
 	})
 	if err != nil {
 		slog.Error(err.Error())
@@ -74,8 +72,9 @@ func main() {
 
 	cs := services.NewCommandService(js.Events)
 	ch := handlers.NewCommandHandler(cs)
+	ah := handlers.NewAuthHandler(authService)
 	e := handlers.InitRouter()
-	handlers.SetupRouter(e, authService, jh, ch)
+	handlers.SetupRouter(e, authService, jh, ch, ah)
 
 	slog.Info("Starting server", "url", fmt.Sprintf("http://%s", config.GetServer()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -88,8 +87,6 @@ func main() {
 		js.Shutdown()
 		close(shutdownDone)
 	}()
-
-	go authService.Cleanup(ctx)
 
 	sc := echo.StartConfig{
 		Address:         config.GetServer(),

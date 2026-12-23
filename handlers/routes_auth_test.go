@@ -1,24 +1,21 @@
 package handlers
 
 import (
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	_ "github.com/glebarez/go-sqlite"
 	"github.com/labstack/echo/v5"
 	"github.com/spf13/viper"
 
 	"github.com/flohoss/gocron/config"
+	"github.com/flohoss/gocron/internal/auth"
 	"github.com/flohoss/gocron/services/jobs"
-	"github.com/flohoss/gosso/v3"
 )
 
 func loadEnabledAuthConfig(t *testing.T) {
@@ -42,7 +39,7 @@ func loadEnabledAuthConfig(t *testing.T) {
 	}
 }
 
-func setupRouterWithAuth(t *testing.T) (*echo.Echo, *gosso.Auth, *sql.DB) {
+func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 	t.Helper()
 
 	// The SPA fallback parses web/index.html relative to the working directory,
@@ -53,12 +50,11 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *gosso.Auth, *sql.DB) {
 
 	db := openTestDB(t)
 
-	auth, err := gosso.New(gosso.Options{
+	authService, err := auth.New(auth.Options{
 		Enabled:      true,
 		IssuerURL:    "https://sso.example.com",
 		ClientID:     "gocron",
 		ClientSecret: "test-secret",
-		DB:           db,
 	})
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
@@ -66,11 +62,31 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *gosso.Auth, *sql.DB) {
 
 	jh := &JobHandler{JobService: &stubJobService{queries: jobs.New(db)}}
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
+	ah := NewAuthHandler(authService)
 
 	e := InitRouter()
-	SetupRouter(e, auth, jh, ch)
+	SetupRouter(e, authService, jh, ch, ah)
 
-	return e, auth, db
+	return e, authService
+}
+
+func startSessionCookie(t *testing.T, authService *auth.Auth) *http.Cookie {
+	t.Helper()
+
+	rec := httptest.NewRecorder()
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+	if err := authService.StartSession(c, "user-subject"); err != nil {
+		t.Fatalf("failed to start session: %v", err)
+	}
+
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == auth.SessionCookieName {
+			return cookie
+		}
+	}
+
+	t.Fatal("expected a session cookie")
+	return nil
 }
 
 func openTestDB(t *testing.T) *sql.DB {
@@ -109,16 +125,17 @@ func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 		t.Fatalf("failed to load test config: %v", err)
 	}
 
-	auth, err := gosso.New(gosso.Options{DB: openTestDB(t)})
+	authService, err := auth.New(auth.Options{})
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}
 
 	jh := &JobHandler{JobService: &stubJobService{}}
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
+	ah := NewAuthHandler(authService)
 
 	e := InitRouter()
-	SetupRouter(e, auth, jh, ch)
+	SetupRouter(e, authService, jh, ch, ah)
 
 	for _, path := range []string{"/api/auth/login", "/api/auth/callback?code=x&state=y"} {
 		if got := statusOf(e, http.MethodGet, path); got != http.StatusNotFound {
@@ -131,7 +148,7 @@ func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 // redirects to /login instead of being served, while assets, the OIDC handshake
 // and the API docs stay public.
 func TestSetupRouter_WithAuth_ProtectsOnlyTheDataAPI(t *testing.T) {
-	e, _, _ := setupRouterWithAuth(t)
+	e, _ := setupRouterWithAuth(t)
 
 	cases := []struct {
 		method string
@@ -161,7 +178,7 @@ func TestSetupRouter_WithAuth_ProtectsOnlyTheDataAPI(t *testing.T) {
 // redirected to /login nor answer 401. The exact status depends on whether a
 // build is present, so only the bypass is asserted here.
 func TestSetupRouter_WithAuth_ServesAssetsWithoutSession(t *testing.T) {
-	e, _, _ := setupRouterWithAuth(t)
+	e, _ := setupRouterWithAuth(t)
 
 	for _, path := range []string{"/assets/app.js", "/static/site.webmanifest"} {
 		rec := httptest.NewRecorder()
@@ -174,7 +191,7 @@ func TestSetupRouter_WithAuth_ServesAssetsWithoutSession(t *testing.T) {
 }
 
 func TestSetupRouter_WithAuth_RedirectsShellToProvider(t *testing.T) {
-	e, _, _ := setupRouterWithAuth(t)
+	e, _ := setupRouterWithAuth(t)
 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
@@ -186,21 +203,12 @@ func TestSetupRouter_WithAuth_RedirectsShellToProvider(t *testing.T) {
 
 // A deep link must land the user on the app once the session is established.
 func TestSetupRouter_WithAuth_ServesShellWithValidSession(t *testing.T) {
-	e, auth, db := setupRouterWithAuth(t)
+	e, authService := setupRouterWithAuth(t)
 
-	token := make([]byte, 32)
-	if _, err := rand.Read(token); err != nil {
-		t.Fatalf("failed to generate session token: %v", err)
-	}
-	jti := hex.EncodeToString(token)
-	if _, err := db.ExecContext(t.Context(),
-		`INSERT INTO sso_sessions (jti, subject, created_at, expires_at) VALUES (?, ?, ?, ?)`,
-		jti, "user-subject", time.Now().UnixMilli(), time.Now().Add(time.Hour).UnixMilli()); err != nil {
-		t.Fatalf("failed to persist session: %v", err)
-	}
+	session := startSessionCookie(t, authService)
 
 	req := httptest.NewRequest(http.MethodGet, "/jobs/some-job", nil)
-	req.Header.Set(echo.HeaderCookie, auth.SessionCookieName()+"="+jti)
+	req.AddCookie(session)
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 
@@ -212,13 +220,13 @@ func TestSetupRouter_WithAuth_ServesShellWithValidSession(t *testing.T) {
 // The generated frontend client and the docs page need the session cookie scheme
 // to be part of the published spec.
 func TestSetupRouter_WithAuth_DocumentsSessionScheme(t *testing.T) {
-	e, auth, _ := setupRouterWithAuth(t)
+	e, _ := setupRouterWithAuth(t)
 
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/openapi.json", nil))
 
 	spec := rec.Body.String()
-	for _, expected := range []string{`"cookieAuth"`, `"in":"cookie"`, auth.SessionCookieName()} {
+	for _, expected := range []string{`"cookieAuth"`, `"in":"cookie"`, auth.SessionCookieName} {
 		if !strings.Contains(spec, expected) {
 			t.Errorf("expected %q in the OpenAPI spec", expected)
 		}

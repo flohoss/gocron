@@ -174,10 +174,6 @@ func (js *JobService) GetQueries() *jobs.Queries {
 	return js.Queries
 }
 
-func (js *JobService) GetDB() *sql.DB {
-	return js.DB
-}
-
 func (js *JobService) GetHandler() echo.HandlerFunc {
 	return js.Events.GetHandler()
 }

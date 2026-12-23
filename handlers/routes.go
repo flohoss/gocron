@@ -8,9 +8,10 @@ import (
 	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
 	"github.com/flohoss/gocron/config"
+	"github.com/flohoss/gocron/internal/auth"
 	"github.com/flohoss/gocron/internal/buildinfo"
-	"github.com/flohoss/gosso/v3"
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
 )
@@ -38,7 +39,7 @@ func InitRouter() *echo.Echo {
 	})
 
 	e.Use(middleware.Recover())
-	e.Use(gosso.EchoContextMiddleware)
+	e.Use(echoContextMiddleware)
 	e.Use(buildCORSMiddleware())
 	e.Use(buildRateLimitMiddleware())
 	e.Use(buildRequestLoggerMiddleware())
@@ -123,7 +124,7 @@ func buildRateLimitMiddleware() echo.MiddlewareFunc {
 	})
 }
 
-func SetupRouter(e *echo.Echo, auth *gosso.Auth, jh *JobHandler, ch *CommandHandler) {
+func SetupRouter(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {
 	e.GET("/health", healthHandler)
 	e.HEAD("/health", healthHandler)
 
@@ -132,13 +133,21 @@ func SetupRouter(e *echo.Echo, auth *gosso.Auth, jh *JobHandler, ch *CommandHand
 	h.DocsPath = "/api/docs"
 	h.SchemasPath = "/api/schemas"
 	h.Servers = []*huma.Server{{URL: ""}}
+	h.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+		sessionScheme: {
+			Type:        "apiKey",
+			Name:        auth.SessionCookieName,
+			In:          "cookie",
+			Description: "Session cookie issued by " + auth.CallbackRoute + ".",
+		},
+	}
 
-	// Only the routes registered on the returned API carry the session check.
-	// Echo applies group middleware by route, so the public spec, docs, schemas,
-	// SPA shell, assets and the auth lifecycle stay open without any skipper.
-	api := auth.Mount(e, h)
+	// Only the routes registered on this API carry the session check. Echo
+	// applies group middleware by route, so the public spec, docs, schemas, SPA
+	// shell, assets and the auth lifecycle stay open without any skipper.
+	api := humaecho.NewWithGroup(e, e.Group("", authService.Middleware()), h)
 
-	e.GET("/api/events", auth.Middleware()(jh.JobService.GetHandler()))
+	e.GET("/api/events", authService.Middleware()(jh.JobService.GetHandler()))
 	huma.Register(api, ch.executeCommandOperation(), ch.executeCommandHandler)
 	huma.Register(api, jh.listJobsOperation(), jh.listJobsHandler)
 	huma.Register(api, jh.listRunsOperation(), jh.listRunsHandler)
@@ -146,7 +155,11 @@ func SetupRouter(e *echo.Echo, auth *gosso.Auth, jh *JobHandler, ch *CommandHand
 	huma.Register(api, jh.executeJobOperation(), jh.executeJobHandler)
 	huma.Register(api, jh.changeJobOperation(), jh.changeJobHandler)
 
-	e.GET(gosso.LoginPagePath, func(c *echo.Context) error {
+	ah.Register(humaecho.New(e, h))
+	e.GET(auth.LoginRoute, ah.loginHandler)
+	e.GET(auth.CallbackRoute, ah.callbackHandler)
+
+	e.GET(auth.LoginPagePath, func(c *echo.Context) error {
 		return c.Render(http.StatusOK, "index.html", nil)
 	})
 
@@ -155,10 +168,10 @@ func SetupRouter(e *echo.Echo, auth *gosso.Auth, jh *JobHandler, ch *CommandHand
 	})
 
 	registerStaticRoutes(e)
-	registerFallbackRoutes(e, auth)
+	registerFallbackRoutes(e, authService)
 }
 
-func registerFallbackRoutes(e *echo.Echo, auth *gosso.Auth) {
+func registerFallbackRoutes(e *echo.Echo, authService *auth.Auth) {
 	e.RouteNotFound("/api/*", func(ctx *echo.Context) error {
 		return echo.NewHTTPError(http.StatusNotFound, "Not found")
 	})
@@ -168,9 +181,9 @@ func registerFallbackRoutes(e *echo.Echo, auth *gosso.Auth) {
 			return echo.NewHTTPError(http.StatusNotFound, "Not found")
 		}
 
-		if auth.Enabled() {
-			if _, err := auth.Authenticate(ctx); err != nil {
-				return ctx.Redirect(http.StatusFound, gosso.LoginPagePath)
+		if authService.Enabled() {
+			if _, err := authService.Authenticate(ctx); err != nil {
+				return ctx.Redirect(http.StatusFound, auth.LoginPagePath)
 			}
 		}
 
