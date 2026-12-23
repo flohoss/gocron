@@ -5,9 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/flohoss/gocron/config"
 	"github.com/labstack/echo/v5"
-	"github.com/spf13/viper"
 )
 
 func TestBuildIPExtractor_DefaultsToDirectConnection(t *testing.T) {
@@ -60,7 +58,8 @@ func TestBuildIPExtractor_IgnoresInvalidEntries(t *testing.T) {
 }
 
 func TestBuildRateLimitMiddleware_DisabledIsNoop(t *testing.T) {
-	limiter := buildRateLimitMiddleware()
+	cfg := newTestConfigStore(t)
+	limiter := buildRateLimitMiddleware(cfg)
 
 	handler := limiter(func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
@@ -82,9 +81,8 @@ func TestBuildRateLimitMiddleware_DisabledIsNoop(t *testing.T) {
 }
 
 func TestBuildRateLimitMiddleware_DisabledIsNoopAfterReload(t *testing.T) {
-	loadTestServerConfig(t, false, 0, 0)
-
-	limiter := buildRateLimitMiddleware()
+	cfg := newTestConfigStore(t)
+	limiter := buildRateLimitMiddleware(cfg)
 	handler := limiter(func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
@@ -92,7 +90,7 @@ func TestBuildRateLimitMiddleware_DisabledIsNoopAfterReload(t *testing.T) {
 	router := echo.New()
 	router.GET("/", handler)
 
-	loadTestServerConfig(t, true, 1, 1)
+	loadRateLimitConfig(t, cfg, true, 1, 1)
 
 	var blocked int
 	for i := 0; i < 5; i++ {
@@ -111,9 +109,10 @@ func TestBuildRateLimitMiddleware_DisabledIsNoopAfterReload(t *testing.T) {
 }
 
 func TestBuildRateLimitMiddleware_BlocksAboveBurst(t *testing.T) {
-	loadTestServerConfig(t, true, 1, 2)
+	cfg := newTestConfigStore(t)
+	loadRateLimitConfig(t, cfg, true, 1, 2)
 
-	limiter := buildRateLimitMiddleware()
+	limiter := buildRateLimitMiddleware(cfg)
 	handler := limiter(func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
@@ -141,10 +140,10 @@ func TestBuildRateLimitMiddleware_BlocksAboveBurst(t *testing.T) {
 // Allowed origins are re-read per request so restricting them only needs the
 // config file reload, not a restart.
 func TestBuildCORSMiddleware_FollowsConfigReload(t *testing.T) {
-	loadTestServerConfig(t, false, 0, 0)
+	cfg := newTestConfigStore(t)
 
 	router := echo.New()
-	router.Use(buildCORSMiddleware())
+	router.Use(buildCORSMiddleware(cfg))
 	router.GET("/", func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
@@ -161,18 +160,7 @@ func TestBuildCORSMiddleware_FollowsConfigReload(t *testing.T) {
 		t.Fatal("expected wildcard allow-origin before the reload")
 	}
 
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("server.cors.allow_origins", []string{"https://app.example.com"})
-	v.Set("jobs", []map[string]any{{
-		"name":     "Router Test Job",
-		"commands": []string{"echo test"},
-	}})
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to reload test config: %v", err)
-	}
+	loadCORSOrigins(t, cfg, []string{"https://app.example.com"})
 
 	if got := serveOrigin("https://app.example.com").Header().Get(echo.HeaderAccessControlAllowOrigin); got != "https://app.example.com" {
 		t.Fatalf("expected the reloaded origin to be allowed, got %q", got)
@@ -188,10 +176,10 @@ func TestBuildCORSMiddleware_FollowsConfigReload(t *testing.T) {
 // context and CORS falls back to its defaults. DELETE and PATCH therefore appear
 // in the header even though no route implements them.
 func TestBuildCORSMiddleware_AdvertisesEchoDefaultMethods(t *testing.T) {
-	loadTestServerConfig(t, false, 0, 0)
+	cfg := newTestConfigStore(t)
 
 	router := echo.New()
-	router.Use(buildCORSMiddleware())
+	router.Use(buildCORSMiddleware(cfg))
 	router.GET("/api/jobs", func(c *echo.Context) error {
 		return c.NoContent(http.StatusOK)
 	})
@@ -213,9 +201,9 @@ func TestBuildCORSMiddleware_AdvertisesEchoDefaultMethods(t *testing.T) {
 }
 
 func TestDynamicIPExtractor_FollowsTrustedProxiesReload(t *testing.T) {
-	loadTestServerConfig(t, false, 0, 0)
+	cfg := newTestConfigStore(t)
 
-	extractor := dynamicIPExtractor()
+	extractor := dynamicIPExtractor(cfg)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "10.0.0.5:1234"
 	req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")
@@ -224,40 +212,9 @@ func TestDynamicIPExtractor_FollowsTrustedProxiesReload(t *testing.T) {
 		t.Fatalf("expected direct IP before trusting proxies, got %q", got)
 	}
 
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("server.trusted_proxies", []string{"10.0.0.0/8"})
-	v.Set("jobs", []map[string]any{{
-		"name":     "Router Test Job",
-		"commands": []string{"echo test"},
-	}})
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to reload test config: %v", err)
-	}
+	loadTrustedProxies(t, cfg, []string{"10.0.0.0/8"})
 
 	if got := extractor(req); got != "203.0.113.9" {
 		t.Fatalf("expected the reloaded trusted proxy to be used, got %q", got)
-	}
-}
-
-func loadTestServerConfig(t *testing.T, rateLimitEnabled bool, rate float64, burst int) {
-	t.Helper()
-
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("server.rate_limit.enabled", rateLimitEnabled)
-	v.Set("server.rate_limit.rate", rate)
-	v.Set("server.rate_limit.burst", burst)
-	v.Set("jobs", []map[string]any{{
-		"name":     "Router Test Job",
-		"commands": []string{"echo test"},
-	}})
-
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to load test config: %v", err)
 	}
 }

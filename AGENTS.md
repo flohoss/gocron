@@ -9,7 +9,7 @@ Read before making changes. Rule-oriented and self-contained.
 - **Test comments are allowed** when the tested behaviour is not obvious from the test name: a short block above the test explaining what it asserts and why it exists.
 - **No code markers** like `// ... existing code ...` in edits.
 - Go imports: stdlib, then external, then internal (`github.com/flohoss/gocron/...`), each block alphabetical.
-- Never edit generated files (`services/jobs/*.sql.go`, `models.go`, `web/src/client/`).
+- Never edit generated files (`internal/store/sqlc/*.go`, `models.go`, `web/src/client/`).
 
 ## Tooling — always via Docker Compose, never on the host
 
@@ -71,7 +71,7 @@ Never reintroduce `mapstructure.StringToTimeLocationHookFunc` for `time_zone`. I
 
 ### Sandboxed test builds (Nix)
 
-The Nix build runs `go test` with network binding denied, so `httptest.NewServer` panics with `bind: operation not permitted`. Use `httptest.NewTestServer(t, handler)` instead, which serves over Go's in-memory network and needs no port; drive requests through its `Client()`. When the code under test uses a package-level `*http.Client` without a transport, install `srv.Client().Transport` as `http.DefaultTransport` for the duration of the test (see `newHealthcheckRecorder` in `services/jobs_test.go`).
+The Nix build runs `go test` with network binding denied, so `httptest.NewServer` panics with `bind: operation not permitted`. Use `httptest.NewTestServer(t, handler)` instead, which serves over Go's in-memory network and needs no port; drive requests through its `Client()`. When the code under test uses a package-level `*http.Client` without a transport, install `srv.Client().Transport` as `http.DefaultTransport` for the duration of the test (see `newHealthcheckRecorder` in `internal/jobs/jobs_test.go`).
 
 ## Git
 

@@ -28,10 +28,10 @@ func healthHandler(c *echo.Context) error {
 	return c.String(http.StatusOK, ".")
 }
 
-func InitRouter() *echo.Echo {
+func InitRouter(cfg *config.Store) *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
 		Logger:      slog.Default(),
-		IPExtractor: dynamicIPExtractor(),
+		IPExtractor: dynamicIPExtractor(cfg),
 		// Group middleware must stay scoped to the routes registered through
 		// the group. Without this flag Echo auto-registers 404 catch-alls for
 		// every group with middleware, which would run the session check on
@@ -41,9 +41,9 @@ func InitRouter() *echo.Echo {
 
 	e.Use(middleware.Recover())
 	e.Use(echoContextMiddleware)
-	e.Use(buildCORSMiddleware())
-	e.Use(buildRateLimitMiddleware())
-	e.Use(buildRequestLoggerMiddleware())
+	e.Use(buildCORSMiddleware(cfg))
+	e.Use(buildRateLimitMiddleware(cfg))
+	e.Use(buildRequestLoggerMiddleware(cfg))
 	e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
 		Skipper: func(c *echo.Context) bool {
 			return strings.Contains(c.Path(), "events")
@@ -55,13 +55,13 @@ func InitRouter() *echo.Echo {
 	return e
 }
 
-func buildRequestLoggerMiddleware() echo.MiddlewareFunc {
+func buildRequestLoggerMiddleware(cfg *config.Store) echo.MiddlewareFunc {
 	requestLogger := middleware.RequestLogger()
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		withLogger := requestLogger(next)
 		return func(c *echo.Context) error {
-			if config.GetLogLevel() != slog.LevelDebug {
+			if cfg.LogLevel() != slog.LevelDebug {
 				return next(c)
 			}
 
@@ -92,7 +92,7 @@ func buildIPExtractor(trustedProxies []string) echo.IPExtractor {
 	return echo.ExtractIPFromXFFHeader(options...)
 }
 
-func dynamicIPExtractor() echo.IPExtractor {
+func dynamicIPExtractor(cfg *config.Store) echo.IPExtractor {
 	var (
 		mu        sync.Mutex
 		key       string
@@ -100,7 +100,7 @@ func dynamicIPExtractor() echo.IPExtractor {
 	)
 
 	return func(r *http.Request) string {
-		proxies := config.GetTrustedProxies()
+		proxies := cfg.TrustedProxies()
 		proxyKey := strings.Join(proxies, ",")
 
 		mu.Lock()
@@ -115,10 +115,10 @@ func dynamicIPExtractor() echo.IPExtractor {
 	}
 }
 
-func buildCORSMiddleware() echo.MiddlewareFunc {
+func buildCORSMiddleware(cfg *config.Store) echo.MiddlewareFunc {
 	return middleware.CORSWithConfig(middleware.CORSConfig{
 		UnsafeAllowOriginFunc: func(c *echo.Context, origin string) (string, bool, error) {
-			allowed := config.GetCORSSettings().AllowOrigins
+			allowed := cfg.CORS().AllowOrigins
 			if slices.Contains(allowed, "*") {
 				return "*", true, nil
 			}
@@ -130,15 +130,15 @@ func buildCORSMiddleware() echo.MiddlewareFunc {
 	})
 }
 
-func buildRateLimitMiddleware() echo.MiddlewareFunc {
+func buildRateLimitMiddleware(cfg *config.Store) echo.MiddlewareFunc {
 	limiter := middleware.RateLimiterWithConfig(middleware.RateLimiterConfig{
-		Store: &dynamicRateLimiter{},
+		Store: &dynamicRateLimiter{cfg: cfg},
 	})
 
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		limited := limiter(next)
 		return func(c *echo.Context) error {
-			if !config.GetRateLimitSettings().Enabled {
+			if !cfg.RateLimit().Enabled {
 				return next(c)
 			}
 
@@ -148,13 +148,14 @@ func buildRateLimitMiddleware() echo.MiddlewareFunc {
 }
 
 type dynamicRateLimiter struct {
+	cfg      *config.Store
 	mu       sync.Mutex
 	settings config.RateLimitSettings
 	store    *middleware.RateLimiterMemoryStore
 }
 
 func (d *dynamicRateLimiter) current() *middleware.RateLimiterMemoryStore {
-	settings := config.GetRateLimitSettings()
+	settings := d.cfg.RateLimit()
 
 	d.mu.Lock()
 	defer d.mu.Unlock()

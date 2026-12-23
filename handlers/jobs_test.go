@@ -7,14 +7,15 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/flohoss/gocron/services"
+
+	"github.com/flohoss/gocron/internal/jobs"
 )
 
 type failingListJobsService struct {
 	stubJobService
 }
 
-func (s *failingListJobsService) ListJobs() ([]services.JobView, error) {
+func (s *failingListJobsService) ListJobs() ([]jobs.JobView, error) {
 	return nil, errors.New("database is locked (5) (SQLITE_BUSY)")
 }
 

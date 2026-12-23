@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -9,16 +8,22 @@ import (
 	"strings"
 	"testing"
 
-	_ "github.com/glebarez/go-sqlite"
 	"github.com/labstack/echo/v5"
 	"github.com/spf13/viper"
 
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/auth"
-	"github.com/flohoss/gocron/services/jobs"
 )
 
-func loadEnabledAuthConfig(t *testing.T) {
+func loadEnabledAuthConfig(t *testing.T) *config.Store {
+	t.Helper()
+
+	store := config.NewStore("")
+	loadAuthConfig(t, store)
+	return store
+}
+
+func loadAuthConfig(t *testing.T, store *config.Store) {
 	t.Helper()
 
 	v := viper.New()
@@ -33,8 +38,7 @@ func loadEnabledAuthConfig(t *testing.T) {
 		"name":     "Router Auth Test Job",
 		"commands": []string{"echo test"},
 	}})
-
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	if err := store.Load(v); err != nil {
 		t.Fatalf("failed to load test config: %v", err)
 	}
 }
@@ -46,9 +50,7 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 	// which is the package dir under go test but the repo root at runtime.
 	chdirRepoRoot(t)
 
-	loadEnabledAuthConfig(t)
-
-	db := openTestDB(t)
+	cfg := loadEnabledAuthConfig(t)
 
 	authService, err := auth.New(func() auth.Options {
 		return auth.Options{
@@ -62,11 +64,11 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 		t.Fatalf("failed to create auth: %v", err)
 	}
 
-	jh := &JobHandler{JobService: &stubJobService{queries: jobs.New(db)}}
+	jh := &JobHandler{JobService: &stubJobService{}}
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
 	ah := NewAuthHandler(authService)
 
-	e := InitRouter()
+	e := InitRouter(cfg)
 	SetupRouter(e, authService, jh, ch, ah)
 
 	return e, authService
@@ -91,18 +93,6 @@ func startSessionCookie(t *testing.T, authService *auth.Auth) *http.Cookie {
 	return nil
 }
 
-func openTestDB(t *testing.T) *sql.DB {
-	t.Helper()
-
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "auth.sqlite"))
-	if err != nil {
-		t.Fatalf("failed to open test database: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-
-	return db
-}
-
 func statusOf(e *echo.Echo, method, target string) int {
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, httptest.NewRequest(method, target, nil))
@@ -115,17 +105,8 @@ func statusOf(e *echo.Echo, method, target string) int {
 func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 	chdirRepoRoot(t)
 
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("jobs", []map[string]any{{
-		"name":     "Router Auth Test Job",
-		"commands": []string{"echo test"},
-	}})
-	if err := config.ValidateAndLoadConfig(v); err != nil {
-		t.Fatalf("failed to load test config: %v", err)
-	}
+	cfg := config.NewStore("")
+	loadTestConfig(t, cfg)
 
 	authService, err := auth.New(func() auth.Options { return auth.Options{} })
 	if err != nil {
@@ -136,7 +117,7 @@ func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
 	ah := NewAuthHandler(authService)
 
-	e := InitRouter()
+	e := InitRouter(cfg)
 	SetupRouter(e, authService, jh, ch, ah)
 
 	for _, path := range []string{"/api/auth/login", "/api/auth/callback?code=x&state=y"} {

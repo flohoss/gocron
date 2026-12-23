@@ -2,14 +2,16 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/flohoss/gocron/config"
+
+	"github.com/flohoss/gocron/internal/jobs"
 )
 
 type CommandsService interface {
-	ExecuteCommand(cmdString, jobSlug string)
+	ExecuteCommand(cmdString, jobSlug string) error
 }
 
 func NewCommandHandler(cs CommandsService) *CommandHandler {
@@ -40,10 +42,12 @@ func (ch *CommandHandler) executeCommandHandler(ctx context.Context, input *stru
 		JobSlug string `form:"job_slug" maxLength:"255" required:"false" doc:"job slug, optional, executes the command with the job's environment"`
 	}]
 }) (*struct{}, error) {
-	jobSlug := input.RawBody.Data().JobSlug
-	if jobSlug != "" && config.GetJobByName(jobSlug) == nil {
-		return nil, huma.Error400BadRequest("Job not found")
+	command := input.RawBody.Data()
+	if err := ch.CommandsService.ExecuteCommand(command.Command, command.JobSlug); err != nil {
+		if errors.Is(err, jobs.ErrJobNotFound) {
+			return nil, huma.Error400BadRequest("Job not found")
+		}
+		return nil, huma.Error500InternalServerError("Could not execute command")
 	}
-	go ch.CommandsService.ExecuteCommand(input.RawBody.Data().Command, jobSlug)
 	return nil, nil
 }

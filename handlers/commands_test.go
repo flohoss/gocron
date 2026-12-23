@@ -11,23 +11,29 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/humatest"
 	"github.com/flohoss/gocron/config"
+	"github.com/flohoss/gocron/internal/jobs"
 	"github.com/spf13/viper"
 )
 
 type mockCommandsService struct {
 	lastCmd, lastJobSlug string
 	called               chan struct{}
+	cfg                  *config.Store
 }
 
-func (m *mockCommandsService) ExecuteCommand(cmdString, jobSlug string) {
+func (m *mockCommandsService) ExecuteCommand(cmdString, jobSlug string) error {
+	if jobSlug != "" && m.cfg != nil && m.cfg.JobByName(jobSlug) == nil {
+		return jobs.ErrJobNotFound
+	}
 	m.lastCmd, m.lastJobSlug = cmdString, jobSlug
 	select {
 	case m.called <- struct{}{}:
 	default:
 	}
+	return nil
 }
 
-func loadCommandTestConfig(t *testing.T) {
+func loadCommandTestConfig(t *testing.T, store *config.Store) {
 	t.Helper()
 
 	v := viper.New()
@@ -38,7 +44,7 @@ func loadCommandTestConfig(t *testing.T) {
 		"name":     "Slug Forward Test Job",
 		"commands": []string{"echo test"},
 	}})
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	if err := store.Load(v); err != nil {
 		t.Fatalf("failed to load test config: %v", err)
 	}
 }
@@ -70,7 +76,8 @@ func TestExecuteCommandOperation_HasExpectedMetadata(t *testing.T) {
 func commandTestAPI(t *testing.T, mock *mockCommandsService) humatest.TestAPI {
 	t.Helper()
 	_, api := humatest.New(t)
-	huma.Register(api, (&CommandHandler{CommandsService: mock}).executeCommandOperation(), (&CommandHandler{CommandsService: mock}).executeCommandHandler)
+	h := &CommandHandler{CommandsService: mock}
+	huma.Register(api, h.executeCommandOperation(), h.executeCommandHandler)
 	return api
 }
 
@@ -119,9 +126,10 @@ func TestExecuteCommandHandler_ForwardsCommandWithoutJob(t *testing.T) {
 }
 
 func TestExecuteCommandHandler_ForwardsJobSlug(t *testing.T) {
-	loadCommandTestConfig(t)
+	store := config.NewStore("")
+	loadCommandTestConfig(t, store)
 
-	mock := &mockCommandsService{called: make(chan struct{}, 1)}
+	mock := &mockCommandsService{called: make(chan struct{}, 1), cfg: store}
 	api := commandTestAPI(t, mock)
 
 	rec := postCommand(api, "echo hi", "slug-forward-test-job")
@@ -139,9 +147,10 @@ func TestExecuteCommandHandler_ForwardsJobSlug(t *testing.T) {
 }
 
 func TestExecuteCommandHandler_RejectsUnknownJob(t *testing.T) {
-	loadCommandTestConfig(t)
+	store := config.NewStore("")
+	loadCommandTestConfig(t, store)
 
-	mock := &mockCommandsService{called: make(chan struct{}, 1)}
+	mock := &mockCommandsService{called: make(chan struct{}, 1), cfg: store}
 	api := commandTestAPI(t, mock)
 
 	rec := postCommand(api, "echo hi", "no-such-job")

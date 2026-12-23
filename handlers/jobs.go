@@ -2,23 +2,22 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/flohoss/gocron/config"
-	"github.com/flohoss/gocron/services"
-	"github.com/flohoss/gocron/services/jobs"
 	"github.com/labstack/echo/v5"
+
+	"github.com/flohoss/gocron/internal/jobs"
 )
 
 type JobService interface {
-	GetQueries() *jobs.Queries
 	GetHandler() echo.HandlerFunc
-	IsIdle() bool
-	ExecuteJobs(jobs []config.Job) (bool, error)
-	ExecuteJob(job *config.Job) bool
-	ListJobs() ([]services.JobView, error)
-	ListRuns(name string, limit int64) ([]services.RunView, error)
+	ListJobs() ([]jobs.JobView, error)
+	ListRuns(name string, limit int64) ([]jobs.RunView, error)
+	RunAllJobs() (bool, error)
+	StartJob(name string) error
+	ChangeJob(action jobs.Action, name string) error
 }
 
 func NewJobHandler(js JobService) *JobHandler {
@@ -44,15 +43,15 @@ func (jh *JobHandler) listJobsOperation() huma.Operation {
 }
 
 type Jobs struct {
-	Body []services.JobView
+	Body []jobs.JobView
 }
 
 func (jh *JobHandler) listJobsHandler(ctx context.Context, input *struct{}) (*Jobs, error) {
-	jobs, err := jh.JobService.ListJobs()
+	jobViews, err := jh.JobService.ListJobs()
 	if err != nil {
 		return nil, huma.Error503ServiceUnavailable("Could not load jobs")
 	}
-	return &Jobs{Body: jobs}, nil
+	return &Jobs{Body: jobViews}, nil
 }
 
 func (jh *JobHandler) listRunsOperation() huma.Operation {
@@ -68,18 +67,21 @@ func (jh *JobHandler) listRunsOperation() huma.Operation {
 }
 
 type Runs struct {
-	Body []services.RunView
+	Body []jobs.RunView
 }
 
 func (jh *JobHandler) listRunsHandler(ctx context.Context, input *struct {
 	Name  string `path:"job_name" minLength:"1" maxLength:"255" doc:"job name"`
 	Limit int64  `query:"limit" default:"5" doc:"number of runs to return"`
 }) (*Runs, error) {
-	jobView, err := jh.JobService.ListRuns(input.Name, input.Limit)
+	runViews, err := jh.JobService.ListRuns(input.Name, input.Limit)
 	if err != nil {
-		return nil, huma.Error404NotFound("Job not found")
+		if errors.Is(err, jobs.ErrJobNotFound) {
+			return nil, huma.Error404NotFound("Job not found")
+		}
+		return nil, huma.Error500InternalServerError("Could not load runs")
 	}
-	return &Runs{Body: jobView}, nil
+	return &Runs{Body: runViews}, nil
 }
 
 func (jh *JobHandler) executeJobsOperation() huma.Operation {
@@ -95,7 +97,7 @@ func (jh *JobHandler) executeJobsOperation() huma.Operation {
 }
 
 func (jh *JobHandler) executeJobsHandler(ctx context.Context, input *struct{}) (*struct{}, error) {
-	if _, err := jh.JobService.ExecuteJobs([]config.Job{}); err != nil {
+	if _, err := jh.JobService.RunAllJobs(); err != nil {
 		return nil, huma.Error409Conflict(err.Error())
 	}
 	return nil, nil
@@ -116,11 +118,12 @@ func (jh *JobHandler) executeJobOperation() huma.Operation {
 func (jh *JobHandler) executeJobHandler(ctx context.Context, input *struct {
 	Name string `path:"name" maxLength:"255" doc:"job name"`
 }) (*struct{}, error) {
-	job := config.GetJobByName(input.Name)
-	if job == nil {
-		return nil, huma.Error404NotFound("Job not found")
+	if err := jh.JobService.StartJob(input.Name); err != nil {
+		if errors.Is(err, jobs.ErrJobNotFound) {
+			return nil, huma.Error404NotFound("Job not found")
+		}
+		return nil, huma.Error500InternalServerError("Could not start job")
 	}
-	go jh.JobService.ExecuteJob(job)
 	return nil, nil
 }
 
@@ -136,33 +139,15 @@ func (jh *JobHandler) changeJobOperation() huma.Operation {
 	}
 }
 
-type Action string
-
-const (
-	Toggle             Action = "toggle"
-	EnableAll          Action = "enable_all"
-	DisableAll         Action = "disable_all"
-	EnableScheduled    Action = "enable_scheduled"
-	EnableNonScheduled Action = "enable_non_scheduled"
-)
-
 func (jh *JobHandler) changeJobHandler(ctx context.Context, input *struct {
-	Name   string `query:"name" maxLength:"255" doc:"job name"`
-	Action Action `query:"action" enum:"toggle,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
+	Name   string      `query:"name" maxLength:"255" doc:"job name"`
+	Action jobs.Action `query:"action" enum:"toggle,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
 }) (*struct{}, error) {
-	switch input.Action {
-	case DisableAll:
-		config.DisableAllJobs()
-	case EnableAll:
-		config.EnableAllJobs()
-	case EnableScheduled:
-		config.EnableScheduledJobs()
-	case EnableNonScheduled:
-		config.EnableNonScheduledJobs()
-	case Toggle:
-		if err := config.ToggleDisabledJob(input.Name); err != nil {
+	if err := jh.JobService.ChangeJob(input.Action, input.Name); err != nil {
+		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
 		}
+		return nil, huma.Error500InternalServerError("Could not change job")
 	}
 	return nil, nil
 }

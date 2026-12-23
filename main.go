@@ -3,23 +3,13 @@ package main
 import (
 	"context"
 	"fmt"
-	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"github.com/labstack/echo/v5"
-
-	"github.com/flohoss/gocron/config"
-	"github.com/flohoss/gocron/handlers"
-	"github.com/flohoss/gocron/internal/auth"
+	"github.com/flohoss/gocron/internal/app"
 	"github.com/flohoss/gocron/internal/buildinfo"
 	"github.com/flohoss/gocron/internal/cli"
-	"github.com/flohoss/gocron/internal/events"
-	"github.com/flohoss/gocron/internal/software"
-	"github.com/flohoss/gocron/services"
 )
 
 func main() {
@@ -34,81 +24,11 @@ func main() {
 		return
 	}
 
-	config.New(opts.ConfigFile)
-
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{
-		Level: config.LogLevelVar(),
-	}))
-	slog.SetDefault(logger)
-
-	software.Install()
-
-	js, err := services.NewJobService()
-	if err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
-
-	authService, err := auth.New(func() auth.Options {
-		oidc := config.GetAuth().OIDC
-
-		return auth.Options{
-			Enabled:      oidc.Enabled,
-			IssuerURL:    oidc.IssuerURL,
-			ClientID:     oidc.ClientID,
-			ClientSecret: oidc.ClientSecret,
-			SessionTTL:   oidc.SessionTTL,
-			CookieSecure: oidc.CookieSecure,
-			AppURL:       config.GetAppUrl(),
-		}
-	})
-	if err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
-	}
-
-	js.SetEvents(events.New(func(streamID string) {
-		if streamID == events.EventStatus {
-			js.Events.SendJobEvent(js.CanStartRun(), nil, nil)
-		}
-	}))
-	jh := handlers.NewJobHandler(js)
-
-	cs := services.NewCommandService(js.Events)
-	ch := handlers.NewCommandHandler(cs)
-	ah := handlers.NewAuthHandler(authService)
-	e := handlers.InitRouter()
-	handlers.SetupRouter(e, authService, jh, ch, ah)
-
-	slog.Info("Starting server", "url", fmt.Sprintf("http://%s", config.GetServer()))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	shutdownDone := make(chan struct{})
-	go func() {
-		<-ctx.Done()
-		slog.Info("Shutting down scheduler and running jobs")
-		js.Shutdown()
-		close(shutdownDone)
-	}()
-
-	sc := echo.StartConfig{
-		Address:         config.GetServer(),
-		HideBanner:      true,
-		HidePort:        true,
-		GracefulTimeout: 10 * time.Second,
-		BeforeServeFunc: func(s *http.Server) error {
-			s.ReadHeaderTimeout = 10 * time.Second
-			s.ReadTimeout = 30 * time.Second
-			s.IdleTimeout = 120 * time.Second
-			return nil
-		},
+	if err := app.Run(ctx, opts.ConfigFile); err != nil {
+		fmt.Fprintln(os.Stderr, err.Error())
+		os.Exit(1)
 	}
-	if err := sc.Start(ctx, e); err != nil {
-		slog.Error("Failed to start server", "error", err)
-	}
-	stop()
-	<-shutdownDone
-
-	js.Close()
 }
