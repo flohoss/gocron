@@ -1,4 +1,4 @@
-package services
+package jobs
 
 import (
 	"encoding/json"
@@ -7,9 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
+
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/events"
-	"github.com/spf13/viper"
 )
 
 func testTerminalSettings() config.TerminalSettings {
@@ -101,7 +102,7 @@ func TestExecute_AllowAllArgsCommandAccepted(t *testing.T) {
 	}
 }
 
-func loadEnvTestJob(t *testing.T) {
+func loadEnvTestJob(t *testing.T) *config.Store {
 	t.Helper()
 
 	v := viper.New()
@@ -118,21 +119,23 @@ func loadEnvTestJob(t *testing.T) {
 		"echo":     map[string]any{"allow_all_args": true},
 		"printenv": map[string]any{"allow_all_args": true},
 	})
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	cfg := config.NewStore("")
+	if err := cfg.Load(v); err != nil {
 		t.Fatalf("failed to load test config: %v", err)
 	}
+	return cfg
 }
 
 func TestJobEnvironment_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
-	loadEnvTestJob(t)
-	job := config.GetJobByName("env-execute-job")
+	cfg := loadEnvTestJob(t)
+	job := cfg.JobByName("env-execute-job")
 	if job == nil {
 		t.Fatal("expected test job to exist")
 	}
 
 	t.Setenv("EXISTING_VAR", "original")
 
-	env := jobEnvironment(config.GetEnvsForJob(job))
+	env := jobEnvironment(cfg.EnvsForJob(job))
 
 	joined := map[string]string{}
 	for _, entry := range env {
@@ -158,12 +161,12 @@ func TestJobEnvironment_ExpandsOrderAndLeavesProcessEnv(t *testing.T) {
 }
 
 func TestExecuteCommand_UsesJobEnvironmentWithoutTouchingProcess(t *testing.T) {
-	loadEnvTestJob(t)
+	cfg := loadEnvTestJob(t)
 
 	t.Setenv("EXECUTE_TEST_VALUE", "process-value")
 
-	events := events.New(nil)
-	cs := NewCommandService(events)
+	e := events.New(nil)
+	cs := NewCommandService(cfg, e)
 
 	done := make(chan struct{})
 	go func() {
@@ -182,10 +185,10 @@ func TestExecuteCommand_UsesJobEnvironmentWithoutTouchingProcess(t *testing.T) {
 }
 
 func TestExecuteCommand_UnknownJobLogsErrorWithoutExecuting(t *testing.T) {
-	loadEnvTestJob(t)
+	cfg := loadEnvTestJob(t)
 
-	events := events.New(nil)
-	cs := NewCommandService(events)
+	e := events.New(nil)
+	cs := NewCommandService(cfg, e)
 
 	done := make(chan struct{})
 	go func() {
@@ -479,10 +482,10 @@ func TestExecuteWithEnv_PlainTerminalPrintenvStaysLiteralForChild(t *testing.T) 
 }
 
 func TestExecuteCommand_ExpandsJobEnvInAllowlistMode(t *testing.T) {
-	loadEnvTestJob(t)
+	cfg := loadEnvTestJob(t)
 
 	e := events.New(nil)
-	cs := NewCommandService(e)
+	cs := NewCommandService(cfg, e)
 
 	commandEvents, stopSubscribe := events.SubscribeCommand(e)
 	defer stopSubscribe()
@@ -519,10 +522,10 @@ func TestExecuteCommand_ExpandsJobEnvInAllowlistMode(t *testing.T) {
 }
 
 func TestExecuteCommand_RejectsDisallowedCommandWithJobEnv(t *testing.T) {
-	loadEnvTestJob(t)
+	cfg := loadEnvTestJob(t)
 
 	e := events.New(nil)
-	cs := NewCommandService(e)
+	cs := NewCommandService(cfg, e)
 
 	commandEvents, stopSubscribe := events.SubscribeCommand(e)
 	defer stopSubscribe()

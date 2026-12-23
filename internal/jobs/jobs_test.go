@@ -1,4 +1,4 @@
-package services
+package jobs
 
 import (
 	"context"
@@ -19,7 +19,8 @@ import (
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/events"
 	"github.com/flohoss/gocron/internal/scheduler"
-	"github.com/flohoss/gocron/services/jobs"
+	"github.com/flohoss/gocron/internal/store"
+	"github.com/flohoss/gocron/internal/store/sqlc"
 )
 
 func TestFormatTime_FormatsUnixMillis(t *testing.T) {
@@ -87,13 +88,14 @@ func TestGenerateUniqueTimestamp_ConcurrentCallsAreUnique(t *testing.T) {
 }
 
 func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	healthcheck, pinged := newHealthcheckRecorder(t)
-	loadJobsConfig(t, healthcheck)
+	cfg = loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -124,9 +126,9 @@ func TestExecuteJobs_SendsEndPingOnlyWhenAllJobsSucceed(t *testing.T) {
 }
 
 func TestStartRunAndEndRun_PublishTruthfulIdleEvents(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 
-	js := &JobService{Queries: queries, Events: events.New(func(string) {})}
+	js := &JobService{cfg: cfg, Queries: queries, Events: events.New(func(string) {})}
 
 	statusEvents, stopSubscribe := events.SubscribeStatus(js.Events)
 	defer stopSubscribe()
@@ -167,20 +169,21 @@ func TestStartRunAndEndRun_PublishTruthfulIdleEvents(t *testing.T) {
 }
 
 func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	loadJobsConfig(t, config.HealthCheck{})
+	cfg = loadJobsConfig(t, config.HealthCheck{})
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
 		jobCancel: cancel,
 	}
 
-	if _, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	if _, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "busy job",
 		JobSlug:   "busy-job",
 		StatusID:  Running.Int64(),
@@ -194,7 +197,7 @@ func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
 		t.Fatal("expected a manual run to execute even while another run is active")
 	}
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{JobSlug: "manual", Limit: 1})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "manual", Limit: 1})
 	if err != nil {
 		t.Fatalf("failed to get runs: %v", err)
 	}
@@ -204,14 +207,15 @@ func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
 }
 
 func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
 	healthcheck, pinged := newHealthcheckRecorder(t)
-	loadJobsConfig(t, healthcheck)
+	cfg = loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -230,13 +234,14 @@ func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 }
 
 func TestExecuteJobs_SendsBusyStateForWholeBatch(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	loadJobsConfig(t, config.HealthCheck{})
+	cfg = loadJobsConfig(t, config.HealthCheck{})
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -285,13 +290,14 @@ func TestExecuteJobs_SendsBusyStateForWholeBatch(t *testing.T) {
 }
 
 func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	healthcheck, pinged := newHealthcheckRecorder(t)
-	loadJobsConfig(t, healthcheck)
+	cfg = loadJobsConfig(t, healthcheck)
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -319,7 +325,8 @@ func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 }
 
 func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
-	js := &JobService{
+	cfg := config.NewStore("")
+	js := &JobService{cfg: cfg,
 		jobCtx:    context.Background(),
 		jobCancel: func() {},
 	}
@@ -337,7 +344,7 @@ func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
 	}
 }
 
-func setupSQLiteTestConfig(t *testing.T, dir, name string) string {
+func setupSQLiteTestConfig(t *testing.T, dir, name string) (string, *config.Store) {
 	t.Helper()
 
 	v := viper.New()
@@ -350,17 +357,18 @@ func setupSQLiteTestConfig(t *testing.T, dir, name string) string {
 	v.Set("server.port", 8156)
 	v.Set("terminal.allow_all_commands", true)
 
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	cfg := config.NewStore(filepath.Join(dir, "config.yaml"))
+	if err := cfg.Load(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	return filepath.Join(dir, name)
+	return filepath.Join(dir, name), cfg
 }
 
-func openTestSQLite(t *testing.T) *sql.DB {
+func openTestSQLite(t *testing.T, cfg *config.Store) *sql.DB {
 	t.Helper()
 
-	db, err := setupSQLite()
+	db, err := store.Open(cfg)
 	if err != nil {
 		t.Fatalf("failed to setup SQLite: %v", err)
 	}
@@ -369,15 +377,15 @@ func openTestSQLite(t *testing.T) *sql.DB {
 	return db
 }
 
-func setupTestDB(t *testing.T) *jobs.Queries {
+func setupTestDB(t *testing.T) (*sqlc.Queries, *config.Store) {
 	t.Helper()
 
-	setupSQLiteTestConfig(t, t.TempDir(), "test.sqlite")
-	db := openTestSQLite(t)
-	queries := jobs.New(db)
+	_, cfg := setupSQLiteTestConfig(t, t.TempDir(), "test.sqlite")
+	db := openTestSQLite(t, cfg)
+	queries := sqlc.New(db)
 	t.Cleanup(func() { queries.StopRunning(context.Background()) })
 
-	return queries
+	return queries, cfg
 }
 
 func newHealthcheckRecorder(t *testing.T) (config.HealthCheck, func() []string) {
@@ -409,7 +417,7 @@ func newHealthcheckRecorder(t *testing.T) (config.HealthCheck, func() []string) 
 	}
 }
 
-func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) {
+func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) *config.Store {
 	t.Helper()
 
 	v := viper.New()
@@ -425,15 +433,17 @@ func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) {
 		"commands": []string{"echo hello"},
 	}})
 
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	cfg := config.NewStore("")
+	if err := cfg.Load(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
+	return cfg
 }
 
 func TestStopRunning_MarksRunningAsCanceled(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, _ := setupTestDB(t)
 
-	run, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	run, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "test job",
 		JobSlug:   "test-job",
 		StatusID:  Running.Int64(),
@@ -451,7 +461,7 @@ func TestStopRunning_MarksRunningAsCanceled(t *testing.T) {
 		t.Fatalf("failed to stop running: %v", err)
 	}
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: run.JobSlug,
 		Limit:   1,
 	})
@@ -470,18 +480,18 @@ func TestStopRunning_MarksRunningAsCanceled(t *testing.T) {
 }
 
 func TestIsIdle_TrueWhenNoRunningJobs(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 
-	js := &JobService{Queries: queries}
+	js := &JobService{cfg: cfg, Queries: queries}
 	if !js.IsIdle() {
 		t.Fatal("expected idle when no running jobs")
 	}
 }
 
 func TestIsIdle_FalseWhenJobRunning(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 
-	_, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	_, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "running job",
 		JobSlug:   "running-job",
 		StatusID:  Running.Int64(),
@@ -491,17 +501,18 @@ func TestIsIdle_FalseWhenJobRunning(t *testing.T) {
 		t.Fatalf("failed to create run: %v", err)
 	}
 
-	js := &JobService{Queries: queries}
+	js := &JobService{cfg: cfg, Queries: queries}
 	if js.IsIdle() {
 		t.Fatal("expected not idle when a job is running")
 	}
 }
 
 func TestExecuteJob_Success(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -516,7 +527,7 @@ func TestExecuteJob_Success(t *testing.T) {
 
 	_ = js.ExecuteJob(job)
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: "test-success",
 		Limit:   1,
 	})
@@ -534,11 +545,12 @@ func TestExecuteJob_Success(t *testing.T) {
 // A job env that overrides a variable gocron already has (like PATH) must
 // only apply to that job's commands, not to gocron itself or later jobs.
 func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Setenv("GOCRON_TEST_ENV", "process")
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -554,7 +566,7 @@ func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
 
 	_ = js.ExecuteJob(job)
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: "test-env",
 		Limit:   1,
 	})
@@ -570,10 +582,11 @@ func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
 }
 
 func TestExecuteJob_Failure(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -588,7 +601,7 @@ func TestExecuteJob_Failure(t *testing.T) {
 
 	_ = js.ExecuteJob(job)
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: "test-failure",
 		Limit:   1,
 	})
@@ -604,10 +617,11 @@ func TestExecuteJob_Failure(t *testing.T) {
 }
 
 func TestExecuteJob_Canceled(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -627,7 +641,7 @@ func TestExecuteJob_Canceled(t *testing.T) {
 
 	_ = js.ExecuteJob(job)
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: "test-canceled",
 		Limit:   1,
 	})
@@ -645,9 +659,9 @@ func TestExecuteJob_Canceled(t *testing.T) {
 func TestShutdown_CancelsRunningJobs(t *testing.T) {
 	for _, scheduled := range []bool{false, true} {
 		t.Run(fmt.Sprintf("scheduled=%t", scheduled), func(t *testing.T) {
-			queries := setupTestDB(t)
+			queries, cfg := setupTestDB(t)
 			ctx, cancel := context.WithCancel(context.Background())
-			js := &JobService{
+			js := &JobService{cfg: cfg,
 				Queries:   queries,
 				Events:    events.New(func(string) {}),
 				jobCtx:    ctx,
@@ -713,7 +727,7 @@ func TestShutdown_CancelsRunningJobs(t *testing.T) {
 				t.Fatal("shutdown waited for the command instead of canceling it")
 			}
 
-			runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+			runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 				JobSlug: job.Slug,
 				Limit:   1,
 			})
@@ -731,10 +745,11 @@ func TestShutdown_CancelsRunningJobs(t *testing.T) {
 }
 
 func TestExecuteJob_Timeout(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	js := &JobService{
+		cfg:       cfg,
 		Queries:   queries,
 		Events:    events.New(func(string) {}),
 		jobCtx:    ctx,
@@ -751,7 +766,7 @@ func TestExecuteJob_Timeout(t *testing.T) {
 
 	_ = js.ExecuteJob(job)
 
-	runs, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: "test-timeout",
 		Limit:   1,
 	})
@@ -767,9 +782,9 @@ func TestExecuteJob_Timeout(t *testing.T) {
 }
 
 func TestDeleteOldRuns(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, _ := setupTestDB(t)
 
-	oldRun, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	oldRun, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "old job",
 		JobSlug:   "old-job",
 		StatusID:  Finished.Int64(),
@@ -779,7 +794,7 @@ func TestDeleteOldRuns(t *testing.T) {
 		t.Fatalf("failed to create old run: %v", err)
 	}
 
-	_, err = queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	_, err = queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "recent job",
 		JobSlug:   "recent-job",
 		StatusID:  Finished.Int64(),
@@ -794,7 +809,7 @@ func TestDeleteOldRuns(t *testing.T) {
 		t.Fatalf("failed to delete old runs: %v", err)
 	}
 
-	oldRuns, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	oldRuns, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: oldRun.JobSlug,
 		Limit:   10,
 	})
@@ -807,9 +822,9 @@ func TestDeleteOldRuns(t *testing.T) {
 }
 
 func TestDeleteObsoleteRuns(t *testing.T) {
-	queries := setupTestDB(t)
+	queries, _ := setupTestDB(t)
 
-	obsoleteRun, err := queries.CreateRun(context.Background(), jobs.CreateRunParams{
+	obsoleteRun, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
 		JobName:   "obsolete job",
 		JobSlug:   "obsolete-job",
 		StatusID:  Finished.Int64(),
@@ -826,7 +841,7 @@ func TestDeleteObsoleteRuns(t *testing.T) {
 		t.Fatalf("failed to delete obsolete runs: %v", err)
 	}
 
-	obsoleteRuns, err := queries.GetRuns(context.Background(), jobs.GetRunsParams{
+	obsoleteRuns, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
 		JobSlug: obsoleteRun.JobSlug,
 		Limit:   10,
 	})
@@ -839,8 +854,8 @@ func TestDeleteObsoleteRuns(t *testing.T) {
 }
 
 func TestSetupSQLite_CreatesDatabaseInWriteAheadLogMode(t *testing.T) {
-	dbPath := setupSQLiteTestConfig(t, t.TempDir(), "created.sqlite")
-	db := openTestSQLite(t)
+	dbPath, cfg := setupSQLiteTestConfig(t, t.TempDir(), "created.sqlite")
+	db := openTestSQLite(t, cfg)
 
 	if _, err := os.Stat(dbPath); err != nil {
 		t.Fatalf("expected database file at %s: %v", dbPath, err)
@@ -858,8 +873,6 @@ func TestSetupSQLite_CreatesDatabaseInWriteAheadLogMode(t *testing.T) {
 func TestGetDBLocation_RelativePath(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	config.SetConfigFilePath(filepath.Join(tmpDir, "config.yaml"))
-
 	v := viper.New()
 	v.Set("db.location", ".")
 	v.Set("db.name", "test.db")
@@ -870,16 +883,17 @@ func TestGetDBLocation_RelativePath(t *testing.T) {
 	v.Set("delete_runs_after_days", 0)
 	v.Set("terminal.allow_all_commands", true)
 
-	if err := config.ValidateAndLoadConfig(v); err != nil {
+	cfg := config.NewStore(filepath.Join(tmpDir, "config.yaml"))
+	if err := cfg.Load(v); err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
 
-	loc := config.GetDBLocation()
+	loc := cfg.DBLocation()
 	if loc != tmpDir {
 		t.Fatalf("expected db location %s, got %s", tmpDir, loc)
 	}
 
-	name := config.GetDBName()
+	name := cfg.DBName()
 	if name != "test.db" {
 		t.Fatalf("expected db name test.db, got %s", name)
 	}
@@ -888,10 +902,10 @@ func TestGetDBLocation_RelativePath(t *testing.T) {
 func TestListJobs_PropagatesDatabaseError(t *testing.T) {
 	// An empty list clears the SPA's job list, so a failed read must not look
 	// like "no jobs".
-	setupSQLiteTestConfig(t, t.TempDir(), "closed.sqlite")
-	db := openTestSQLite(t)
+	_, cfg := setupSQLiteTestConfig(t, t.TempDir(), "closed.sqlite")
+	db := openTestSQLite(t, cfg)
 
-	js := &JobService{DB: db, Queries: jobs.New(db), jobCtx: context.Background(), jobCancel: func() {}}
+	js := &JobService{cfg: cfg, DB: db, Queries: sqlc.New(db), jobCtx: context.Background(), jobCancel: func() {}}
 	if err := db.Close(); err != nil {
 		t.Fatalf("failed to close database: %v", err)
 	}
@@ -905,36 +919,13 @@ func TestListJobs_PropagatesDatabaseError(t *testing.T) {
 	}
 }
 
-func TestPurgeIfOutdated_RemovesWriteAheadLogSideFiles(t *testing.T) {
-	// Purging has to remove the WAL side files too, or the recreated database
-	// inherits stale pages.
-	tmpDir := t.TempDir()
-	config.SetConfigFilePath(filepath.Join(tmpDir, "config.yaml"))
-	dbPath := setupSQLiteTestConfig(t, tmpDir, "purge.sqlite")
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if err := os.WriteFile(dbPath+suffix, []byte("stale"), 0o644); err != nil {
-			t.Fatalf("failed to create %s: %v", dbPath+suffix, err)
-		}
-	}
-
-	if err := purgeIfOutdated(context.Background(), dbPath); err != nil {
-		t.Fatalf("failed to purge outdated database: %v", err)
-	}
-
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if _, err := os.Stat(dbPath + suffix); !os.IsNotExist(err) {
-			t.Fatalf("expected %s to be removed, got err %v", dbPath+suffix, err)
-		}
-	}
-}
-
 func TestClose_CheckpointsWriteAheadLogIntoDatabaseFile(t *testing.T) {
 	// A stopped instance must leave db.sqlite self-contained, because that is
 	// the file users copy when they back up their data.
-	dbPath := setupSQLiteTestConfig(t, t.TempDir(), "checkpoint.sqlite")
-	db := openTestSQLite(t)
+	dbPath, cfg := setupSQLiteTestConfig(t, t.TempDir(), "checkpoint.sqlite")
+	db := openTestSQLite(t, cfg)
 
-	js := &JobService{DB: db, Queries: jobs.New(db), Events: events.New(func(string) {})}
+	js := &JobService{cfg: cfg, DB: db, Queries: sqlc.New(db), Events: events.New(func(string) {})}
 	if _, err := js.startRun(context.Background(), "checkpoint job", "checkpoint-job"); err != nil {
 		t.Fatalf("failed to write a run: %v", err)
 	}

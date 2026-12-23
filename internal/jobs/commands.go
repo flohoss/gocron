@@ -1,4 +1,4 @@
-package services
+package jobs
 
 import (
 	"context"
@@ -14,19 +14,35 @@ import (
 )
 
 type CommandsService struct {
+	cfg    *config.Store
 	Events *events.Event
 }
 
-func NewCommandService(e *events.Event) *CommandsService {
+func NewCommandService(cfg *config.Store, e *events.Event) *CommandsService {
 	return &CommandsService{
+		cfg:    cfg,
 		Events: e,
 	}
 }
 
-func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
-	if jobSlug == "" {
+func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) error {
+	var job *config.Job
+	if jobSlug != "" {
+		job = cs.cfg.JobByName(jobSlug)
+		if job == nil {
+			return ErrJobNotFound
+		}
+	}
+
+	go cs.execute(cmdString, job)
+	return nil
+}
+
+func (cs *CommandsService) execute(cmdString string, job *config.Job) {
+	settings := cs.cfg.TerminalSettings()
+	if job == nil {
 		cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command: %s", cmdString))
-		out, err := execute(cmdString, config.GetTerminalSettings())
+		out, err := execute(cmdString, settings)
 		if err != nil {
 			cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 		}
@@ -34,17 +50,10 @@ func (cs *CommandsService) ExecuteCommand(cmdString, jobSlug string) {
 		return
 	}
 
-	job := config.GetJobByName(jobSlug)
-	if job == nil {
-		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: job %q not found", jobSlug))
-		return
-	}
-
-	envs := config.GetEnvsForJob(job)
-
+	envs := cs.cfg.EnvsForJob(job)
 	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(envs.Order))
 	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command %q with job %s", cmdString, job.Name))
-	out, err := executeWithEnv(cmdString, config.GetTerminalSettings(), jobEnvironment(envs))
+	out, err := executeWithEnv(cmdString, settings, jobEnvironment(envs))
 	if err != nil {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 	}

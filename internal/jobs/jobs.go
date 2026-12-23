@@ -1,4 +1,4 @@
-package services
+package jobs
 
 import (
 	"context"
@@ -6,28 +6,29 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	_ "github.com/glebarez/go-sqlite"
 	"github.com/labstack/echo/v5"
-	"github.com/spf13/viper"
 
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/commands"
 	"github.com/flohoss/gocron/internal/events"
 	"github.com/flohoss/gocron/internal/healthcheck"
 	"github.com/flohoss/gocron/internal/scheduler"
-	"github.com/flohoss/gocron/services/jobs"
+	"github.com/flohoss/gocron/internal/store"
+	"github.com/flohoss/gocron/internal/store/sqlc"
 )
 
 const (
 	DATE_FORMAT = "2006-01-02 15:04:05"
 )
 
-var ErrRunActive = errors.New("a run is already active")
+var (
+	ErrRunActive   = errors.New("a run is already active")
+	ErrJobNotFound = errors.New("job not found")
+)
 
 func formatTime(startTime int64) string {
 	startSeconds := startTime / 1000
@@ -66,25 +67,39 @@ type RunView struct {
 	StartTime     string                     `json:"start_time"`
 	EndTime       string                     `json:"end_time"`
 	Duration      string                     `json:"duration"`
-	Logs          []jobs.ListLogsByRunIDsRow `json:"logs"`
+	Logs          []sqlc.ListLogsByRunIDsRow `json:"logs"`
 }
 
-func NewJobService() (*JobService, error) {
-	db, err := setupSQLite()
+func NewJobService(cfg *config.Store, ev *events.Event) (*JobService, error) {
+	db, err := store.Open(cfg)
 	if err != nil {
-		slog.Error(err.Error())
-		os.Exit(1)
+		return nil, err
 	}
 
-	queries := jobs.New(db)
+	queries := sqlc.New(db)
 
 	ctx, cancel := context.WithCancel(context.Background())
-	js := &JobService{DB: db, Queries: queries, jobCtx: ctx, jobCancel: cancel}
+	js := &JobService{cfg: cfg, DB: db, Queries: queries, Events: ev, jobCtx: ctx, jobCancel: cancel}
 	queries.StopRunning(context.Background())
 	js.setupJobs()
-	js.setupViperWatcher()
+	cfg.Watch(js.onConfigReload)
 
 	return js, nil
+}
+
+func (js *JobService) onConfigReload() {
+	js.setupJobs()
+	jobList, err := js.ListJobs()
+	if err != nil {
+		slog.Error("Failed to list jobs after config reload", "error", err)
+		return
+	}
+	js.Events.SendJobEvent(js.CanStartRun(), nil, jobList)
+
+	slog.Info("Configuration reloaded",
+		"jobs", len(js.cfg.Jobs()),
+		"schedules", len(js.cfg.AllCrons()),
+	)
 }
 
 func (js *JobService) setupJobs() {
@@ -93,8 +108,8 @@ func (js *JobService) setupJobs() {
 		_ = js.Scheduler.Stop()
 	}
 
-	js.Scheduler = scheduler.New(config.GetLocation())
-	var cronJobs = config.GetAllCrons()
+	js.Scheduler = scheduler.New(js.cfg.Location())
+	cronJobs := js.cfg.AllCrons()
 	for sTime := range cronJobs {
 		if err := js.Scheduler.Add(sTime, func() {
 			_, _ = js.ExecuteJobs(cronJobs[sTime])
@@ -103,75 +118,27 @@ func (js *JobService) setupJobs() {
 		}
 	}
 
-	if config.GetDeleteRunsAfterDays() > 0 {
+	if js.cfg.DeleteRunsAfterDays() > 0 {
 		if err := js.Scheduler.Add("0 0 * * *", func() {
-			js.Queries.DeleteOldRuns(context.Background(), time.Now().AddDate(0, 0, -int(config.GetDeleteRunsAfterDays())).UnixMilli())
+			js.Queries.DeleteOldRuns(context.Background(), time.Now().AddDate(0, 0, -js.cfg.DeleteRunsAfterDays()).UnixMilli())
 		}); err != nil {
 			slog.Error("Failed to schedule run cleanup", "error", err)
 		}
 	}
 	// delete any orphaned runs inside the db for cleanup
-	deleteOrphanedRuns(js.Queries)
-}
-
-func (js *JobService) setupViperWatcher() {
-	var (
-		mu    sync.Mutex
-		timer *time.Timer
-	)
-
-	debounce := func(d time.Duration, fn func()) {
-		mu.Lock()
-		defer mu.Unlock()
-
-		if timer != nil {
-			timer.Stop()
-		}
-		timer = time.AfterFunc(d, fn)
-	}
-
-	viper.OnConfigChange(func(e fsnotify.Event) {
-		debounce(2*time.Second, func() {
-			if err := config.ValidateAndLoadConfig(viper.GetViper()); err != nil {
-				slog.Error("Failed to reload configuration, keeping old settings", "error", err)
-				return
-			}
-
-			js.setupJobs()
-			jobs, err := js.ListJobs()
-			if err != nil {
-				slog.Error("Failed to list jobs after config reload", "error", err)
-				return
-			}
-			js.Events.SendJobEvent(js.CanStartRun(), nil, jobs)
-
-			slog.Info("Configuration reloaded",
-				"jobs", len(config.GetJobs()),
-				"schedules", len(config.GetAllCrons()),
-			)
-		})
-	})
-
-	viper.WatchConfig()
+	js.deleteOrphanedRuns()
 }
 
 type JobService struct {
+	cfg        *config.Store
 	DB         *sql.DB
-	Queries    *jobs.Queries
+	Queries    *sqlc.Queries
 	Scheduler  *scheduler.Scheduler
 	Events     *events.Event
 	jobCtx     context.Context
 	jobCancel  context.CancelFunc
 	jobMu      sync.Mutex
 	jobRunning bool
-}
-
-func (js *JobService) SetEvents(e *events.Event) {
-	js.Events = e
-}
-
-func (js *JobService) GetQueries() *jobs.Queries {
-	return js.Queries
 }
 
 func (js *JobService) GetHandler() echo.HandlerFunc {
@@ -223,12 +190,12 @@ func (js *JobService) Close() {
 	}
 }
 
-func deleteOrphanedRuns(queries *jobs.Queries) {
+func (js *JobService) deleteOrphanedRuns() {
 	slugs := []string{}
-	for _, job := range config.GetJobs() {
+	for _, job := range js.cfg.Jobs() {
 		slugs = append(slugs, job.Slug)
 	}
-	queries.DeleteObsoleteRuns(context.Background(), slugs)
+	js.Queries.DeleteObsoleteRuns(context.Background(), slugs)
 }
 
 func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
@@ -248,10 +215,10 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 	js.sendRunState()
 
 	if len(jobs) == 0 {
-		jobs = config.GetJobs()
+		jobs = js.cfg.Jobs()
 	}
 
-	healthcheck.SendStart()
+	healthcheck.SendStart(js.cfg.Healthcheck())
 	var succeeded = true
 	for _, job := range jobs {
 		if job.Disabled {
@@ -262,16 +229,47 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 		}
 	}
 	if succeeded {
-		healthcheck.SendEnd()
+		healthcheck.SendEnd(js.cfg.Healthcheck())
 	}
 	return succeeded, nil
 }
 
+func (js *JobService) StartJob(name string) error {
+	job := js.cfg.JobByName(name)
+	if job == nil {
+		return ErrJobNotFound
+	}
+	go js.ExecuteJob(job)
+	return nil
+}
+
+func (js *JobService) ChangeJob(action Action, name string) error {
+	switch action {
+	case DisableAll:
+		js.cfg.DisableAllJobs()
+	case EnableAll:
+		js.cfg.EnableAllJobs()
+	case EnableScheduled:
+		js.cfg.EnableScheduledJobs()
+	case EnableNonScheduled:
+		js.cfg.EnableNonScheduledJobs()
+	case Toggle:
+		if err := js.cfg.ToggleDisabledJob(name); err != nil {
+			return ErrJobNotFound
+		}
+	}
+	return nil
+}
+
+func (js *JobService) RunAllJobs() (bool, error) {
+	return js.ExecuteJobs(nil)
+}
+
 func (js *JobService) ExecuteJob(job *config.Job) bool {
-	healthcheck.SendStart()
+	healthcheck.SendStart(js.cfg.Healthcheck())
 	succeeded := js.runJob(job)
 	if succeeded {
-		healthcheck.SendEnd()
+		healthcheck.SendEnd(js.cfg.Healthcheck())
 	}
 	return succeeded
 }
@@ -282,19 +280,19 @@ func (js *JobService) runJob(job *config.Job) bool {
 	run, err := js.startRun(ctx, job.Name, job.Slug)
 	if err != nil {
 		slog.Error(err.Error())
-		healthcheck.SendFailure()
+		healthcheck.SendFailure(js.cfg.Healthcheck())
 		return false
 	}
 
-	envs := config.GetEnvsForJob(job)
+	envs := js.cfg.EnvsForJob(job)
 	env := jobEnvironment(envs)
 
 	js.writeLog(ctx, run, Debug, envKeysMessage(envs.Order))
 
 	succeeded := true
-	timeout := config.GetTimeoutForJob(job)
-	retries := config.GetRetriesForJob(job)
-	for _, command := range config.GetCommandsForJob(job) {
+	timeout := js.cfg.TimeoutForJob(job)
+	retries := js.cfg.RetriesForJob(job)
+	for _, command := range js.cfg.CommandsForJob(job) {
 		severity := Debug
 		js.writeLog(ctx, run, Debug, fmt.Sprintf("Executing command: %s", command))
 
@@ -318,7 +316,7 @@ func (js *JobService) runJob(job *config.Job) bool {
 				return false
 			}
 			severity = Error
-			healthcheck.SendFailure()
+			healthcheck.SendFailure(js.cfg.Healthcheck())
 		}
 		js.writeLog(ctx, run, severity, out)
 		if err != nil {
@@ -338,7 +336,7 @@ func (js *JobService) runJob(job *config.Job) bool {
 }
 
 func (js *JobService) ListJobs() ([]JobView, error) {
-	jobs := config.GetJobs()
+	jobs := js.cfg.Jobs()
 
 	runs, err := js.Queries.GetThreeRunsPerJobName(context.Background())
 	if err != nil {
@@ -370,7 +368,7 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 			Job: config.Job{
 				Name:        job.Name,
 				Slug:        job.Slug,
-				Cron:        config.GetJobsCron(&job),
+				Cron:        js.cfg.CronForJob(&job),
 				DisableCron: job.DisableCron,
 				Disabled:    job.Disabled,
 			},
@@ -382,7 +380,11 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 }
 
 func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
-	runs, err := js.Queries.GetRuns(context.Background(), jobs.GetRunsParams{JobSlug: name, Limit: limit})
+	if js.cfg.JobByName(name) == nil {
+		return nil, ErrJobNotFound
+	}
+
+	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: name, Limit: limit})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get runs for job %s: %w", name, err)
 	}
@@ -401,7 +403,7 @@ func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
 		return nil, fmt.Errorf("failed to get logs for runs: %w", err)
 	}
 
-	logsByRun := make(map[int64][]jobs.ListLogsByRunIDsRow)
+	logsByRun := make(map[int64][]sqlc.ListLogsByRunIDsRow)
 	for _, log := range allLogs {
 		logsByRun[log.RunID] = append(logsByRun[log.RunID], log)
 	}
@@ -430,8 +432,8 @@ func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
 	return result, nil
 }
 
-func (js *JobService) startRun(ctx context.Context, jobName string, jobSlug string) (*jobs.Run, error) {
-	run, err := js.Queries.CreateRun(ctx, jobs.CreateRunParams{
+func (js *JobService) startRun(ctx context.Context, jobName string, jobSlug string) (*sqlc.Run, error) {
+	run, err := js.Queries.CreateRun(ctx, sqlc.CreateRunParams{
 		JobName:   jobName,
 		JobSlug:   jobSlug,
 		StatusID:  Running.Int64(),
@@ -444,8 +446,8 @@ func (js *JobService) startRun(ctx context.Context, jobName string, jobSlug stri
 	return &run, nil
 }
 
-func (js *JobService) endRun(ctx context.Context, run *jobs.Run) {
-	_, err := js.Queries.UpdateRun(ctx, jobs.UpdateRunParams{
+func (js *JobService) endRun(ctx context.Context, run *sqlc.Run) {
+	_, err := js.Queries.UpdateRun(ctx, sqlc.UpdateRunParams{
 		StatusID: run.StatusID,
 		EndTime:  sql.NullInt64{Int64: time.Now().UnixMilli(), Valid: true},
 		ID:       run.ID,
@@ -457,8 +459,8 @@ func (js *JobService) endRun(ctx context.Context, run *jobs.Run) {
 	js.Events.SendJobEvent(js.CanStartRun(), js.getLatestRun(ctx, run), nil)
 }
 
-func (js *JobService) writeLog(ctx context.Context, run *jobs.Run, severity Severity, message string) {
-	_, err := js.Queries.CreateLog(ctx, jobs.CreateLogParams{
+func (js *JobService) writeLog(ctx context.Context, run *sqlc.Run, severity Severity, message string) {
+	_, err := js.Queries.CreateLog(ctx, sqlc.CreateLogParams{
 		CreatedAt:  generateUniqueTimestamp(),
 		RunID:      run.ID,
 		SeverityID: int64(severity),
@@ -471,8 +473,8 @@ func (js *JobService) writeLog(ctx context.Context, run *jobs.Run, severity Seve
 	js.Events.SendJobEvent(false, js.getLatestRun(ctx, run), nil)
 }
 
-func (js *JobService) getLatestRun(ctx context.Context, run *jobs.Run) *RunView {
-	runs, err := js.Queries.GetRuns(ctx, jobs.GetRunsParams{JobSlug: run.JobSlug, Limit: 1})
+func (js *JobService) getLatestRun(ctx context.Context, run *sqlc.Run) *RunView {
+	runs, err := js.Queries.GetRuns(ctx, sqlc.GetRunsParams{JobSlug: run.JobSlug, Limit: 1})
 	if err != nil {
 		slog.Error(err.Error())
 		return nil
