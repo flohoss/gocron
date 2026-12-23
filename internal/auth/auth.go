@@ -81,7 +81,7 @@ func (a *Auth) Middleware() echo.MiddlewareFunc {
 }
 
 func (a *Auth) Authenticate(c *echo.Context) (*User, error) {
-	return a.sessions.authenticate(c.Request())
+	return a.sessions.authenticate(c.Response(), c.Request())
 }
 
 func (a *Auth) StartSession(c *echo.Context, subject string) error {

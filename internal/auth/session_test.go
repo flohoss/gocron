@@ -39,7 +39,7 @@ func TestSessionManager_StartSetsSignedCookie(t *testing.T) {
 		t.Fatalf("expected the cookie to expire around %v, got %v", expiresBefore, cookie.Expires)
 	}
 
-	user, err := auth.sessions.authenticate(&http.Request{
+	user, err := auth.sessions.authenticate(httptest.NewRecorder(), &http.Request{
 		Header: http.Header{echo.HeaderCookie: []string{SessionCookieName + "=" + cookie.Value}},
 	})
 	if err != nil || user.Subject != "user-subject" {
@@ -77,7 +77,7 @@ func TestSessionManager_AuthenticateRejectsInvalidTokens(t *testing.T) {
 		if token != "" {
 			req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
 		}
-		if _, err := auth.sessions.authenticate(req); !errors.Is(err, ErrUnauthenticated) {
+		if _, err := auth.sessions.authenticate(httptest.NewRecorder(), req); !errors.Is(err, ErrUnauthenticated) {
 			t.Errorf("%s: expected ErrUnauthenticated, got %v", name, err)
 		}
 	}
@@ -92,8 +92,52 @@ func TestSessionManager_RejectsTokenWithoutSubject(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
-	if _, err := auth.sessions.authenticate(req); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := auth.sessions.authenticate(httptest.NewRecorder(), req); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("expected ErrUnauthenticated, got %v", err)
+	}
+}
+
+func TestSessionManager_RenewsPastHalfTTL(t *testing.T) {
+	auth := newTestAuth(t)
+	subject := "user-subject"
+	token, err := auth.sessions.sign(subject, time.Now().Add(-30*time.Minute), time.Now().Add(30*time.Minute))
+	if err != nil {
+		t.Fatalf("failed to sign token: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	if _, err := auth.sessions.authenticate(rec, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	renewed := sessionCookieOf(t, rec.Result().Cookies())
+	if renewed == nil {
+		t.Fatal("expected a renewed session cookie")
+	}
+	if !renewed.Expires.After(time.Now().Add(auth.sessions.ttl - time.Minute)) {
+		t.Fatalf("expected the renewed cookie to extend the session, got %v", renewed.Expires)
+	}
+}
+
+func TestSessionManager_DoesNotRenewBeforeHalfTTL(t *testing.T) {
+	auth := newTestAuth(t)
+	token, err := auth.sessions.sign("user-subject", time.Now(), time.Now().Add(auth.sessions.ttl))
+	if err != nil {
+		t.Fatalf("failed to sign token: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	if _, err := auth.sessions.authenticate(rec, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if renewed := sessionCookieOf(t, rec.Result().Cookies()); renewed != nil {
+		t.Fatalf("expected no renewed cookie before half the TTL, got %+v", renewed)
 	}
 }
 
@@ -128,7 +172,7 @@ func TestSessionManager_AuthenticateRejectsWhenKeyIsEmpty(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: strings.Repeat("a", 10)})
-	if _, err := auth.sessions.authenticate(req); !errors.Is(err, ErrUnauthenticated) {
+	if _, err := auth.sessions.authenticate(httptest.NewRecorder(), req); !errors.Is(err, ErrUnauthenticated) {
 		t.Fatalf("expected ErrUnauthenticated, got %v", err)
 	}
 }

@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/hkdf"
 	"crypto/sha256"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -58,7 +59,7 @@ func (s *sessionManager) start(w http.ResponseWriter, subject string) error {
 	return nil
 }
 
-func (s *sessionManager) authenticate(r *http.Request) (*User, error) {
+func (s *sessionManager) authenticate(w http.ResponseWriter, r *http.Request) (*User, error) {
 	cookie, err := r.Cookie(s.cookie)
 	if err != nil || cookie.Value == "" || len(s.key) == 0 {
 		return nil, ErrUnauthenticated
@@ -76,7 +77,17 @@ func (s *sessionManager) authenticate(r *http.Request) (*User, error) {
 		return nil, ErrUnauthenticated
 	}
 
+	if s.needsRenewal(claims.ExpiresAt.Time) {
+		if err := s.start(w, claims.Subject); err != nil {
+			slog.Warn("Failed to renew session", "error", err)
+		}
+	}
+
 	return &User{Subject: claims.Subject}, nil
+}
+
+func (s *sessionManager) needsRenewal(expiresAt time.Time) bool {
+	return time.Until(expiresAt) < s.ttl/2
 }
 
 func (s *sessionManager) clear(w http.ResponseWriter) {

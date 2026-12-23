@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	DefaultSessionTTL = 24 * time.Hour
+	DefaultSessionTTL = 4 * time.Hour
 
 	SessionCookieName = "gocron_session"
 	stateCookieName   = "gocron_oidc_state"
