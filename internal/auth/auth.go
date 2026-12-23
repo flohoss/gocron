@@ -1,0 +1,186 @@
+package auth
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/labstack/echo/v5"
+	"golang.org/x/oauth2"
+)
+
+const (
+	CallbackRoute = "/api/auth/callback"
+	LoginRoute    = "/api/auth/login"
+	LogoutRoute   = "/api/auth/logout"
+	MeRoute       = "/api/auth/me"
+
+	stateCookieTTL = 10 * time.Minute
+	stateSeparator = "|"
+)
+
+type Auth struct {
+	opts     Options
+	provider *provider
+	sessions *sessionManager
+}
+
+type User struct {
+	Subject string
+}
+
+func New(opts Options) (*Auth, error) {
+	if opts.Enabled && (opts.IssuerURL == "" || opts.ClientID == "" || opts.ClientSecret == "") {
+		return nil, ErrMissingOIDCFields
+	}
+	if opts.SessionTTL <= 0 {
+		opts.SessionTTL = DefaultSessionTTL
+	}
+
+	sessions, err := newSessionManager(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	auth := &Auth{
+		opts:     opts,
+		provider: newProvider(opts),
+		sessions: sessions,
+	}
+
+	if auth.Enabled() {
+		auth.provider.warm()
+	}
+
+	return auth, nil
+}
+
+func (a *Auth) Enabled() bool {
+	if a == nil {
+		return false
+	}
+
+	return a.opts.Enabled
+}
+
+func (a *Auth) Middleware() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			if !a.Enabled() {
+				return next(c)
+			}
+
+			if _, err := a.Authenticate(c); err != nil {
+				return echo.NewHTTPError(http.StatusUnauthorized, "Authentication required")
+			}
+
+			return next(c)
+		}
+	}
+}
+
+func (a *Auth) Authenticate(c *echo.Context) (*User, error) {
+	return a.sessions.authenticate(c.Request())
+}
+
+func (a *Auth) StartSession(c *echo.Context, subject string) error {
+	return a.sessions.start(c.Response(), subject)
+}
+
+func (a *Auth) ClearSession(c *echo.Context) {
+	a.sessions.clear(c.Response())
+}
+
+func (a *Auth) StartLogin(c *echo.Context, redirect string) error {
+	w, r := c.Response(), c.Request()
+
+	login, _, err := a.provider.oauthConfig(a.callbackURL(r))
+	if err != nil {
+		return err
+	}
+
+	state := randomToken()
+	verifier := oauth2.GenerateVerifier()
+
+	value := state + stateSeparator + verifier
+	if target := sanitizeRedirect(redirect); target != "/" {
+		value += stateSeparator + target
+	}
+
+	a.clearLoginState(w)
+	http.SetCookie(w, newCookie(stateCookieName, value, int(stateCookieTTL.Seconds()), time.Time{}, a.opts.CookieSecure))
+
+	return c.Redirect(http.StatusFound, login.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)))
+}
+
+func (a *Auth) HandleCallback(c *echo.Context) (*LoginResult, *LoginFailure) {
+	w, r := c.Response(), c.Request()
+
+	if raw := r.URL.Query().Get("error"); raw != "" {
+		return nil, &LoginFailure{Code: LoginErrorRejected, Cause: errors.New("provider reported " + raw)}
+	}
+
+	state, verifier, redirect, err := a.consumeLoginState(w, r)
+	if err != nil {
+		return nil, &LoginFailure{Code: LoginErrorExpired, Cause: err}
+	}
+
+	if r.URL.Query().Get("state") != state {
+		return nil, &LoginFailure{Code: LoginErrorExpired, Cause: ErrStateMismatch}
+	}
+
+	subject, err := a.provider.exchange(r.Context(), r.URL.Query().Get("code"), verifier, a.callbackURL(r))
+	if err != nil {
+		return nil, &LoginFailure{Code: ClassifyLoginError(err), Cause: err}
+	}
+
+	if err := a.StartSession(c, subject); err != nil {
+		return nil, &LoginFailure{Code: LoginErrorFailed, Cause: err}
+	}
+
+	return &LoginResult{Subject: subject, Redirect: redirect}, nil
+}
+
+type LoginResult struct {
+	Subject  string
+	Redirect string
+}
+
+type LoginFailure struct {
+	Code  LoginError
+	Cause error
+}
+
+func (a *Auth) consumeLoginState(w http.ResponseWriter, r *http.Request) (state, verifier, redirect string, err error) {
+	a.clearLoginState(w)
+
+	cookie, cookieErr := r.Cookie(stateCookieName)
+	if cookieErr != nil {
+		return "", "", "", ErrUnauthenticated
+	}
+
+	parts := strings.Split(cookie.Value, stateSeparator)
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", "", ErrUnauthenticated
+	}
+
+	state, verifier, redirect = parts[0], parts[1], "/"
+	if len(parts) > 2 && parts[2] != "" {
+		redirect = sanitizeRedirect(parts[2])
+	}
+
+	return state, verifier, redirect, nil
+}
+
+func (a *Auth) clearLoginState(w http.ResponseWriter) {
+	http.SetCookie(w, newCookie(stateCookieName, "", -1, time.Time{}, a.opts.CookieSecure))
+}
+
+func (a *Auth) callbackURL(r *http.Request) string {
+	if a.opts.AppURL != "" {
+		return strings.TrimSuffix(a.opts.AppURL, "/") + CallbackRoute
+	}
+
+	return scheme(r) + "://" + r.Host + CallbackRoute
+}
