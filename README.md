@@ -309,14 +309,13 @@ Applied on reload:
 - `time_zone` — schedules move to the new zone
 - `jobs` and `job_defaults` — the scheduler is rebuilt; in-flight runs finish first
 - `delete_runs_after_days`, `healthcheck`, `terminal`
-- `server.cors.allow_origins`
+- `server.cors.allow_origins`, `server.rate_limit`, `server.trusted_proxies`
+- `auth.oidc` — including `enabled`; changing `issuer_url` or `client_id` re-runs discovery on the next login
 
 Requires a restart:
 
 - `server.address` and `server.port` — the listener is bound once
-- `server.rate_limit` and `server.trusted_proxies` — read when the router is built
 - `db.location` and `db.name` — the database connection is opened once
-- `auth.oidc` — read once at startup; changing it needs a restart
 - `software` — installation runs at startup
 
 `GC_` environment overrides are read at startup only, so they also require a restart.
@@ -360,7 +359,7 @@ auth:
 
 **Logout** — Clears the session cookie. Because the session is stateless there is no server-side revocation: a copy of the cookie stays valid until it expires, and `client_secret` rotation is the way to invalidate all sessions immediately. There is no redirect to the provider's `end_session_endpoint`.
 
-Use `GC_AUTH_OIDC_CLIENT_SECRET` to keep the secret out of the config file, as described in [Secrets](#secrets). Job schedules keep reloading with the config, but the auth settings are read once at startup: changing `auth.oidc.*` needs a restart.
+Use `GC_AUTH_OIDC_CLIENT_SECRET` to keep the secret out of the config file, as described in [Secrets](#secrets). All `auth.oidc.*` settings apply on config reload without a restart; changing `client_secret` signs everyone out because existing cookies no longer verify.
 
 ## Failure semantics
 

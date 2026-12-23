@@ -49,8 +49,8 @@ terminal:
       allow_all_args: true
 
 # Server configuration
-# Changing this section requires a restart; only jobs, schedules, log_level and
-# time_zone are applied on config reload.
+# Changing address or port requires a restart; the other server settings are
+# applied on config reload.
 server:
   # 0.0.0.0 to be reachable outside docker
   address: '0.0.0.0'
@@ -84,7 +84,7 @@ server:
 # <the address you open GoCron with>/api/auth/callback as its callback URL,
 # then fill in the credentials below. Endpoints are discovered from the
 # issuer's .well-known/openid-configuration document.
-# Read at startup; changing it requires a restart.
+# Applied on config reload, no restart needed.
 # auth:
 #   oidc:
 #     enabled: true
