@@ -8,6 +8,5 @@ web/openapi.json
 web/e2e/node_modules
 web/e2e/downloads
 web/e2e/screenshots
-services/jobs/*.sql.go
-services/jobs/models.go
+internal/store/sqlc/*.go
 *.go

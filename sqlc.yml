@@ -1,11 +1,11 @@
 version: '2'
 sql:
   - engine: 'sqlite'
-    queries: 'services/jobs/queries/*.sql'
-    schema: 'services/jobs.sql'
+    queries: 'internal/store/queries/*.sql'
+    schema: 'internal/store/schema.sql'
     gen:
       go:
-        package: 'jobs'
-        out: 'services/jobs'
+        package: 'sqlc'
+        out: 'internal/store/sqlc'
         emit_json_tags: true
         json_tags_case_style: 'snake'
