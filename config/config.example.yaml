@@ -49,8 +49,8 @@ terminal:
       allow_all_args: true
 
 # Server configuration
-# Changing this section requires a restart; only jobs, schedules, log_level,
-# time_zone and auth are applied on config reload.
+# Changing this section requires a restart; only jobs, schedules, log_level and
+# time_zone are applied on config reload.
 server:
   # 0.0.0.0 to be reachable outside docker
   address: '0.0.0.0'
@@ -84,7 +84,7 @@ server:
 # <the address you open GoCron with>/api/auth/callback as its callback URL,
 # then fill in the credentials below. Endpoints are discovered from the
 # issuer's .well-known/openid-configuration document.
-# Applied on config reload, no restart needed.
+# Read at startup; changing it requires a restart.
 # auth:
 #   oidc:
 #     enabled: true
@@ -94,7 +94,7 @@ server:
 #     client_id: ''
 #     client_secret: ''
 #
-#     # How long a login stays valid
+#     # How long a login stays valid (signed JWT cookie lifetime)
 #     session_ttl: '24h'
 #
 #     # Set to true when GoCron is served over HTTPS

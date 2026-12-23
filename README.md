@@ -308,7 +308,7 @@ Applied on reload:
 - `log_level` — including turning request logging on with `debug`
 - `time_zone` — schedules move to the new zone
 - `jobs` and `job_defaults` — the scheduler is rebuilt; in-flight runs finish first
-- `delete_runs_after_days`, `healthcheck`, `terminal`, and all `auth.oidc` settings (including `enabled`)
+- `delete_runs_after_days`, `healthcheck`, `terminal`
 - `server.cors.allow_origins`
 
 Requires a restart:
@@ -316,6 +316,7 @@ Requires a restart:
 - `server.address` and `server.port` — the listener is bound once
 - `server.rate_limit` and `server.trusted_proxies` — read when the router is built
 - `db.location` and `db.name` — the database connection is opened once
+- `auth.oidc` — read once at startup; changing it needs a restart
 - `software` — installation runs at startup
 
 `GC_` environment overrides are read at startup only, so they also require a restart.
@@ -353,11 +354,13 @@ auth:
 
 **Discovery** — The authorization, token, and JWKS endpoints come from the provider's `.well-known/openid-configuration`, so only the issuer needs configuring; `RS256` is assumed when the provider advertises no signing algorithm. Discovery is warmed in the background at startup, so the first login does not wait for the round trip. An unreachable provider is retried on the next login attempt — failures are never cached, so a provider that recovers needs no restart — and a login during the outage bounces back to `/login?error=unavailable` rather than `401`, so it is not mistaken for bad credentials.
 
-**Login flow** — Authorization code grant with PKCE and `state`. Unauthenticated requests redirect to `/login`, a dedicated sign-in page showing a provider button and a human-readable error when an attempt fails (`rejected` by the provider, `expired` state cookie, `unavailable` provider, `failed` exchange). The button hits `/api/auth/login`, which redirects to the provider; the provider returns to `/api/auth/callback`, which sets an opaque, DB-backed session cookie and redirects to the app — or to the page you originally requested, which is carried through the handshake in the state cookie. Only the `openid` scope is requested, and the session is keyed on the ID token's `sub` claim, so GoCron never needs the user's email address.
+**Login flow** — Authorization code grant with PKCE and `state`. Unauthenticated requests redirect to `/login`, a dedicated sign-in page showing a provider button and a human-readable error when an attempt fails (`rejected` by the provider, `expired` state cookie, `unavailable` provider, `failed` exchange). The button hits `/api/auth/login`, which redirects to the provider; the provider returns to `/api/auth/callback`, which sets a signed JWT session cookie and redirects to the app — or to the page you originally requested, which is carried through the handshake in the state cookie. Only the `openid` scope is requested, and the session is keyed on the ID token's `sub` claim, so GoCron never needs the user's email address.
 
-**Logout** — Deletes the GoCron session row from the `sso_sessions` table and clears the session cookie. There is no redirect to the provider's `end_session_endpoint`; since the session is DB-backed, deleting the row revokes it server-side even if the cookie value remains in a stolen copy.
+**Session** — The session is a stateless HS256 JWT (`sub`, `iat`, `exp`) stored in an HttpOnly cookie and valid for `session_ttl`. The signing key is derived from `client_secret`, so rotating the client secret signs everyone out. GoCron keeps no session table.
 
-Use `GC_AUTH_OIDC_CLIENT_SECRET` to keep the secret out of the config file, as described in [Secrets](#secrets). Job schedules keep reloading with the config, but the auth settings are read once at startup: changing `auth.oidc.*` needs a restart, because GoCron hands them to [gosso](https://github.com/flohoss/gosso) when the process starts.
+**Logout** — Clears the session cookie. Because the session is stateless there is no server-side revocation: a copy of the cookie stays valid until it expires, and `client_secret` rotation is the way to invalidate all sessions immediately. There is no redirect to the provider's `end_session_endpoint`.
+
+Use `GC_AUTH_OIDC_CLIENT_SECRET` to keep the secret out of the config file, as described in [Secrets](#secrets). Job schedules keep reloading with the config, but the auth settings are read once at startup: changing `auth.oidc.*` needs a restart.
 
 ## Failure semantics
 
