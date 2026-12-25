@@ -87,12 +87,12 @@ func formatFieldError(fieldError validator.FieldError) string {
 }
 
 func configPath(namespace string) string {
-	parts := strings.Split(namespace, ".")
-	if len(parts) > 1 {
-		parts = parts[1:]
+	_, path, found := strings.Cut(namespace, ".")
+	if !found {
+		return namespace
 	}
 
-	return strings.Join(parts, ".")
+	return path
 }
 
 func configFieldName(field reflect.StructField) string {
