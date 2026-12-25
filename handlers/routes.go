@@ -40,7 +40,6 @@ func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *Co
 	})
 
 	e.Use(middleware.Recover())
-	e.Use(echoContextMiddleware)
 	e.Use(buildCORSMiddleware(cfg))
 	e.Use(buildRateLimitMiddleware(cfg))
 	e.Use(buildRequestLoggerMiddleware(cfg))

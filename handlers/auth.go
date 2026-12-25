@@ -38,8 +38,10 @@ func NewAuthHandler(authService *auth.Auth) *AuthHandler {
 }
 
 func (ah *AuthHandler) Register(api huma.API) {
-	huma.Register(api, logoutOperation(), ah.logoutHandler)
-	huma.Register(api, meOperation(), ah.meHandler)
+	group := huma.NewGroup(api)
+	group.UseMiddleware(injectEchoContext)
+	huma.Register(group, logoutOperation(), ah.logoutHandler)
+	huma.Register(group, meOperation(), ah.meHandler)
 }
 
 func logoutOperation() huma.Operation {
