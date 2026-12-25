@@ -70,6 +70,26 @@ type RunView struct {
 	Logs          []sqlc.ListLogsByRunIDsRow `json:"logs"`
 }
 
+func newRunView(run sqlc.Run, logs []sqlc.ListLogsByRunIDsRow) RunView {
+	endTime := ""
+	var duration time.Duration
+	if run.EndTime.Valid {
+		endTime = formatTime(run.EndTime.Int64)
+		duration = time.Duration(run.EndTime.Int64-run.StartTime) * time.Millisecond
+	}
+
+	return RunView{
+		ID:            run.ID,
+		JobName:       run.JobName,
+		StatusID:      run.StatusID,
+		StartTime:     formatTime(run.StartTime),
+		StartTimeUnix: run.StartTime,
+		EndTime:       endTime,
+		Duration:      duration.Truncate(time.Second).String(),
+		Logs:          logs,
+	}
+}
+
 func NewJobService(cfg *config.Store, ev *events.Event) (*JobService, error) {
 	db, err := store.Open(cfg)
 	if err != nil {
@@ -345,21 +365,13 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 
 	runsByJob := make(map[string][]RunView)
 	for _, run := range runs {
-		endTime := ""
-		var duration time.Duration
-		if run.EndTime.Valid {
-			endTime = formatTime(run.EndTime.Int64)
-			duration = time.Duration(run.EndTime.Int64-run.StartTime) * time.Millisecond
-		}
-		runsByJob[run.JobName] = append(runsByJob[run.JobName],
-			RunView{
-				ID:            run.ID,
-				StatusID:      run.StatusID,
-				StartTime:     formatTime(run.StartTime),
-				StartTimeUnix: run.StartTime,
-				EndTime:       endTime,
-				Duration:      duration.Truncate(time.Second).String(),
-			})
+		view := newRunView(sqlc.Run{
+			ID:        run.ID,
+			StatusID:  run.StatusID,
+			StartTime: run.StartTime,
+			EndTime:   run.EndTime,
+		}, nil)
+		runsByJob[run.JobName] = append(runsByJob[run.JobName], view)
 	}
 
 	result := make([]JobView, 0, len(jobs))
@@ -410,23 +422,7 @@ func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
 
 	result := make([]RunView, 0, len(runs))
 	for _, run := range runs {
-		endTime := ""
-		var duration time.Duration
-		if run.EndTime.Valid {
-			endTime = formatTime(run.EndTime.Int64)
-			duration = time.Duration(run.EndTime.Int64-run.StartTime) * time.Millisecond
-		}
-
-		result = append(result, RunView{
-			ID:            run.ID,
-			JobName:       run.JobName,
-			StatusID:      run.StatusID,
-			StartTime:     formatTime(run.StartTime),
-			StartTimeUnix: run.StartTime,
-			EndTime:       endTime,
-			Duration:      duration.Truncate(time.Second).String(),
-			Logs:          logsByRun[run.ID],
-		})
+		result = append(result, newRunView(run, logsByRun[run.ID]))
 	}
 
 	return result, nil
@@ -489,20 +485,7 @@ func (js *JobService) getLatestRun(ctx context.Context, run *sqlc.Run) *RunView 
 		slog.Error(err.Error())
 		return nil
 	}
-	endTime := ""
-	var duration time.Duration
-	if r.EndTime.Valid {
-		endTime = formatTime(r.EndTime.Int64)
-		duration = time.Duration(r.EndTime.Int64-r.StartTime) * time.Millisecond
-	}
-	return &RunView{
-		ID:            r.ID,
-		JobName:       r.JobName,
-		StatusID:      r.StatusID,
-		StartTime:     formatTime(r.StartTime),
-		StartTimeUnix: r.StartTime,
-		EndTime:       endTime,
-		Duration:      duration.Truncate(time.Second).String(),
-		Logs:          logs,
-	}
+
+	view := newRunView(r, logs)
+	return &view
 }
