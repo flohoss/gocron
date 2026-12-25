@@ -15,14 +15,6 @@ import (
 	"github.com/flohoss/gocron/internal/auth"
 )
 
-func loadEnabledAuthConfig(t *testing.T) *config.Store {
-	t.Helper()
-
-	store := config.NewStore("")
-	loadAuthConfig(t, store)
-	return store
-}
-
 func loadAuthConfig(t *testing.T, store *config.Store) {
 	t.Helper()
 	loadConfig(t, store, func(v *viper.Viper) {
@@ -33,23 +25,21 @@ func loadAuthConfig(t *testing.T, store *config.Store) {
 	})
 }
 
-func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
+func setupRouter(t *testing.T, opts auth.Options) (*echo.Echo, *auth.Auth) {
 	t.Helper()
 
 	// The SPA fallback parses web/index.html relative to the working directory,
 	// which is the package dir under go test but the repo root at runtime.
 	chdirRepoRoot(t)
 
-	cfg := loadEnabledAuthConfig(t)
+	cfg := config.NewStore("")
+	if opts.Enabled {
+		loadAuthConfig(t, cfg)
+	} else {
+		loadTestConfig(t, cfg)
+	}
 
-	authService, err := auth.New(func() auth.Options {
-		return auth.Options{
-			Enabled:      true,
-			IssuerURL:    "https://sso.example.com",
-			ClientID:     "gocron",
-			ClientSecret: "test-secret",
-		}
-	})
+	authService, err := auth.New(func() auth.Options { return opts })
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}
@@ -59,6 +49,17 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 	ah := NewAuthHandler(authService)
 
 	return NewRouter(cfg, authService, jh, ch, ah), authService
+}
+
+func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
+	t.Helper()
+
+	return setupRouter(t, auth.Options{
+		Enabled:      true,
+		IssuerURL:    "https://sso.example.com",
+		ClientID:     "gocron",
+		ClientSecret: "test-secret",
+	})
 }
 
 func startSessionCookie(t *testing.T, authService *auth.Auth) *http.Cookie {
@@ -90,21 +91,7 @@ func statusOf(e *echo.Echo, method, target string) int {
 // restart, but with auth disabled they must behave like any unknown /api route
 // rather than leaking a handshake.
 func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
-	chdirRepoRoot(t)
-
-	cfg := config.NewStore("")
-	loadTestConfig(t, cfg)
-
-	authService, err := auth.New(func() auth.Options { return auth.Options{} })
-	if err != nil {
-		t.Fatalf("failed to create auth: %v", err)
-	}
-
-	jh := &JobHandler{JobService: &stubJobService{}}
-	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
-	ah := NewAuthHandler(authService)
-
-	e := NewRouter(cfg, authService, jh, ch, ah)
+	e, _ := setupRouter(t, auth.Options{})
 
 	for _, path := range []string{"/api/auth/login", "/api/auth/callback?code=x&state=y"} {
 		if got := statusOf(e, http.MethodGet, path); got != http.StatusNotFound {
