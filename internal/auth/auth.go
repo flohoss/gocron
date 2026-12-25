@@ -31,15 +31,17 @@ type User struct {
 }
 
 func New(settings func() Options) (*Auth, error) {
-	opts := settings().withDefaults()
-	if err := opts.validate(); err != nil {
+	normalized := func() Options {
+		return settings().withDefaults()
+	}
+	if err := normalized().validate(); err != nil {
 		return nil, err
 	}
 
 	auth := &Auth{
-		settings: settings,
-		provider: newProvider(settings),
-		sessions: newSessionManager(settings),
+		settings: normalized,
+		provider: &provider{settings: normalized},
+		sessions: &sessionManager{settings: normalized},
 	}
 
 	if auth.Enabled() {
@@ -54,7 +56,7 @@ func (a *Auth) options() Options {
 		return Options{}.withDefaults()
 	}
 
-	return a.settings().withDefaults()
+	return a.settings()
 }
 
 func (a *Auth) Enabled() bool {

@@ -31,10 +31,6 @@ func randomToken() string {
 	return rand.Text()
 }
 
-func newProvider(settings func() Options) *provider {
-	return &provider{settings: settings}
-}
-
 func (p *provider) warm() {
 	go func() {
 		_, _ = p.resolve()
@@ -49,7 +45,7 @@ func (p *provider) isResolved() bool {
 }
 
 func (p *provider) resolve() (*providerState, error) {
-	opts := p.settings().withDefaults()
+	opts := p.settings()
 	key := opts.IssuerURL + "|" + opts.ClientID
 
 	p.mu.Lock()
@@ -95,7 +91,7 @@ func discover(opts Options, key string) (*providerState, error) {
 }
 
 func (p *provider) oauthConfig(redirectURL string) (oauth2.Config, *oidc.IDTokenVerifier, error) {
-	opts := p.settings().withDefaults()
+	opts := p.settings()
 
 	state, err := p.resolve()
 	if err != nil {

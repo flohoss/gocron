@@ -19,12 +19,8 @@ type sessionManager struct {
 	settings func() Options
 }
 
-func newSessionManager(settings func() Options) *sessionManager {
-	return &sessionManager{settings: settings}
-}
-
 func (s *sessionManager) start(w http.ResponseWriter, subject string) error {
-	opts := s.settings().withDefaults()
+	opts := s.settings()
 	key, err := sessionKey(opts.ClientSecret)
 	if err != nil {
 		return err
@@ -44,7 +40,7 @@ func (s *sessionManager) start(w http.ResponseWriter, subject string) error {
 }
 
 func (s *sessionManager) authenticate(w http.ResponseWriter, r *http.Request) (*User, error) {
-	opts := s.settings().withDefaults()
+	opts := s.settings()
 
 	cookie, err := r.Cookie(SessionCookieName)
 	if err != nil || cookie.Value == "" {
@@ -78,7 +74,7 @@ func (s *sessionManager) authenticate(w http.ResponseWriter, r *http.Request) (*
 }
 
 func (s *sessionManager) clear(w http.ResponseWriter) {
-	opts := s.settings().withDefaults()
+	opts := s.settings()
 	http.SetCookie(w, newCookie(SessionCookieName, "", -1, time.Time{}, opts.CookieSecure))
 }
 
