@@ -35,8 +35,8 @@ func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *Co
 		SchemeExtractor: dynamicExtractor(cfg, buildSchemeExtractor),
 		// Group middleware must stay scoped to the routes registered through
 		// the group. Without this flag Echo auto-registers 404 catch-alls for
-		// every group with middleware, which would run the session check on
-		// every unmatched request including the SPA shell.
+		// the asset groups with cache middleware, which would take precedence
+		// over the SPA fallback for unmatched paths under those prefixes.
 		NoGroupAutoRegister404Routes: true,
 	})
 
