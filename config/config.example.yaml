@@ -63,8 +63,9 @@ server:
   # app_url: 'https://gocron.example.com'
 
   # When running behind a reverse proxy, list the proxy IPs/CIDRs allowed to
-  # set X-Forwarded-For so the real client IP is used for logging and rate
-  # limiting. Leave empty to always use the direct connection IP.
+  # set X-Forwarded-For and X-Forwarded-Proto so the real client IP and scheme
+  # are used for logging, rate limiting and the OIDC callback URL. Leave empty
+  # to always use the direct connection.
   trusted_proxies: []
 
   # Cross-origin settings

@@ -228,7 +228,7 @@ Not supported via environment: `jobs`, `job_defaults`, `terminal.allowed_command
 
 ### Running behind a proxy
 
-By default GoCron uses the IP of the direct connection, so a forwarded header cannot be spoofed. When a reverse proxy sits in front, set `server.trusted_proxies` to the proxy addresses that may set `X-Forwarded-For`:
+By default GoCron uses the IP and scheme of the direct connection, so a forwarded header cannot be spoofed. When a reverse proxy sits in front, set `server.trusted_proxies` to the proxy addresses that may set `X-Forwarded-For` and `X-Forwarded-Proto`:
 
 ```yaml
 server:
@@ -237,9 +237,9 @@ server:
     - '192.168.1.5/32'
 ```
 
-Only these peers are trusted; requests arriving directly are still attributed to their own IP. This affects `remote_ip` in request logs and rate limiting.
+Only these peers are trusted; requests arriving directly are still attributed to their own IP and scheme. This affects `remote_ip` in request logs, rate limiting, and the OIDC callback URL derived from `X-Forwarded-Proto` when `server.app_url` is unset.
 
-When single sign-on is enabled, the same host must forward `/api/auth/`, and the callback URL you register must be the browser-facing address, not the container's internal one.
+When single sign-on is enabled, the same host must forward `/api/auth/`, and the callback URL you register must be the browser-facing address, not the container's internal one. Set `server.app_url` when the browser-facing origin differs from what the server sees, or trust the proxy via `server.trusted_proxies` so `X-Forwarded-Proto` is honoured.
 
 ### Streaming behind a proxy
 
