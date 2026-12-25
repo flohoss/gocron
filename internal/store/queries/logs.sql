@@ -4,11 +4,13 @@ SELECT
   run_id,
   severity_id,
   message,
-  STRFTIME (
-    '%Y-%m-%d %H:%M:%S',
-    created_at / 1000,
-    'unixepoch',
-    'localtime'
+  CAST(
+    STRFTIME (
+      '%Y-%m-%d %H:%M:%S',
+      created_at / 1000,
+      'unixepoch',
+      'localtime'
+    ) AS TEXT
   ) AS created_at_time
 FROM
   logs
