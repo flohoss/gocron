@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"log/slog"
+	"net/url"
 )
 
 var (
@@ -38,7 +39,7 @@ func LoginPageURL(code LoginError) string {
 		return LoginPagePath
 	}
 
-	return LoginPagePath + "?" + loginQueryParam + "=" + string(code)
+	return LoginPagePath + "?" + url.Values{loginQueryParam: {string(code)}}.Encode()
 }
 
 func LogFailure(failure *LoginFailure) {
