@@ -616,6 +616,33 @@ func TestExecuteJob_Failure(t *testing.T) {
 	}
 }
 
+func TestListRuns_AcceptsJobName(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	healthcheck, _ := newHealthcheckRecorder(t)
+	cfg := loadJobsConfig(t, healthcheck)
+
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	_ = js.ExecuteJob(cfg.JobByName("config-load-job"))
+
+	for _, name := range []string{"config-load-job", "Config Load Job"} {
+		runs, err := js.ListRuns(name, 5)
+		if err != nil {
+			t.Fatalf("ListRuns(%q): unexpected error %v", name, err)
+		}
+		if len(runs) != 1 {
+			t.Fatalf("ListRuns(%q): expected 1 run, got %d", name, len(runs))
+		}
+	}
+}
+
 func TestExecuteJob_Canceled(t *testing.T) {
 	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())

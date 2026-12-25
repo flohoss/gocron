@@ -386,11 +386,12 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 }
 
 func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
-	if js.cfg.JobByName(name) == nil {
+	job := js.cfg.JobByName(name)
+	if job == nil {
 		return nil, ErrJobNotFound
 	}
 
-	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: name, Limit: limit})
+	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: job.Slug, Limit: limit})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get runs for job %s: %w", name, err)
 	}
