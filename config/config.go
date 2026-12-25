@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	_ "time/tzdata"
@@ -280,11 +281,7 @@ func (c Config) EnvsForJob(job *Job) OrderedEnvs {
 }
 
 func (c Config) CommandsForJob(job *Job) []string {
-	commands := []string{}
-	commands = append(commands, c.JobDefaults.PreCommands...)
-	commands = append(commands, job.Commands...)
-	commands = append(commands, c.JobDefaults.PostCommands...)
-	return commands
+	return slices.Concat(c.JobDefaults.PreCommands, job.Commands, c.JobDefaults.PostCommands)
 }
 
 func (c Config) ResolvedHealthCheck() HealthCheck {
