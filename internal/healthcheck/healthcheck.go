@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/flohoss/gocron/config"
@@ -44,24 +43,7 @@ func sendHttpRequest(hc config.HealthCheck, u config.Url) error {
 	}
 	query := parsedUrl.Query()
 	for key, value := range u.Params {
-		var strVal string
-		switch v := value.(type) {
-		case string:
-			strVal = v
-		case bool:
-			if v {
-				strVal = "true"
-			} else {
-				strVal = "false"
-			}
-		case int:
-			strVal = strconv.Itoa(v)
-		case float64:
-			strVal = strconv.FormatFloat(v, 'f', -1, 64)
-		default:
-			strVal = fmt.Sprintf("%v", v)
-		}
-		query.Set(key, strVal)
+		query.Set(key, fmt.Sprint(value))
 	}
 	parsedUrl.RawQuery = query.Encode()
 
