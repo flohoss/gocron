@@ -425,14 +425,6 @@ func TestCallbackURL_DerivesFromRequest(t *testing.T) {
 	}
 }
 
-func TestEnabled_ToleratesNilReceiver(t *testing.T) {
-	var auth *Auth
-
-	if auth.Enabled() {
-		t.Fatal("expected a nil Auth to be disabled")
-	}
-}
-
 // Every auth setting is read at request time, so toggling SSO and changing the
 // provider credentials only needs a config reload, not a restart.
 func TestEnabled_FollowsSettings(t *testing.T) {

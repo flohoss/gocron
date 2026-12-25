@@ -52,18 +52,10 @@ func New(settings func() Options) (*Auth, error) {
 }
 
 func (a *Auth) options() Options {
-	if a == nil || a.settings == nil {
-		return Options{}.withDefaults()
-	}
-
 	return a.settings()
 }
 
 func (a *Auth) Enabled() bool {
-	if a == nil {
-		return false
-	}
-
 	return a.options().Enabled
 }
 
