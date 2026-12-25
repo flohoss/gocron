@@ -196,6 +196,7 @@ func registerRoutes(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *Co
 			Description: "Session cookie issued by " + auth.CallbackRoute + ".",
 		},
 	}
+	h.Security = []map[string][]string{{sessionScheme: {}}}
 
 	api := humaecho.New(e, h)
 	protected := huma.NewGroup(api)

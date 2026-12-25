@@ -52,7 +52,6 @@ func logoutOperation() huma.Operation {
 		Summary:     "Logout",
 		Description: "Clears the session cookie.",
 		Tags:        []string{"Auth"},
-		Security:    []map[string][]string{{sessionScheme: {}}},
 	}
 }
 
@@ -64,7 +63,6 @@ func meOperation() huma.Operation {
 		Summary:     "Get current user",
 		Description: "Returns whether single sign-on is enabled and the identity of the current session.",
 		Tags:        []string{"Auth"},
-		Security:    []map[string][]string{{sessionScheme: {}}},
 	}
 }
 

@@ -32,7 +32,6 @@ func (ch *CommandHandler) executeCommandOperation() huma.Operation {
 		Summary:     "Execute command",
 		Description: "Execute command, optionally with the environment of a job.",
 		Tags:        []string{"Command"},
-		Security:    []map[string][]string{{sessionScheme: {}}},
 	}
 }
 
