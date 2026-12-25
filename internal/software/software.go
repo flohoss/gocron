@@ -1,7 +1,7 @@
 package software
 
 import (
-	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -47,7 +47,7 @@ func execute(cmd string) error {
 	command := exec.Command("sh", "-c", cmd)
 	out, err := command.CombinedOutput()
 	if err != nil {
-		return errors.New(err.Error() + " - " + string(out))
+		return fmt.Errorf("%w - %s", err, out)
 	}
 	return nil
 }
