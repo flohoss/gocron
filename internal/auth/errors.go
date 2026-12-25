@@ -35,11 +35,12 @@ func ClassifyLoginError(err error) LoginError {
 }
 
 func LoginPageURL(code LoginError) string {
-	if code == "" {
-		return LoginPagePath
+	login := url.URL{Path: LoginPagePath}
+	if code != "" {
+		login.RawQuery = url.Values{loginQueryParam: {string(code)}}.Encode()
 	}
 
-	return LoginPagePath + "?" + url.Values{loginQueryParam: {string(code)}}.Encode()
+	return login.String()
 }
 
 func LogFailure(failure *LoginFailure) {
