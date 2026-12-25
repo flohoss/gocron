@@ -26,7 +26,7 @@ import (
 func TestFormatTime_FormatsUnixMillis(t *testing.T) {
 	ms := int64(1753900800000)
 	got := formatTime(ms)
-	want := time.Unix(ms/1000, 0).Local().Format(DATE_FORMAT)
+	want := time.UnixMilli(ms).Local().Format(time.DateTime)
 	if got != want {
 		t.Fatalf("formatTime(%d) = %q, want %q", ms, got, want)
 	}

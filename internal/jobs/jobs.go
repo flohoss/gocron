@@ -21,19 +21,13 @@ import (
 	"github.com/flohoss/gocron/internal/store/sqlc"
 )
 
-const (
-	DATE_FORMAT = "2006-01-02 15:04:05"
-)
-
 var (
 	ErrRunActive   = errors.New("a run is already active")
 	ErrJobNotFound = errors.New("job not found")
 )
 
 func formatTime(startTime int64) string {
-	startSeconds := startTime / 1000
-	t := time.Unix(startSeconds, 0).Local()
-	return t.Format(DATE_FORMAT)
+	return time.UnixMilli(startTime).Local().Format(time.DateTime)
 }
 
 var (
