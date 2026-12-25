@@ -19,7 +19,7 @@ const (
 	LoginErrorUnavailable LoginError = "unavailable"
 	LoginErrorFailed      LoginError = "failed"
 
-	LoginQueryParam = "error"
+	loginQueryParam = "error"
 )
 
 func ClassifyLoginError(err error) LoginError {
@@ -38,7 +38,7 @@ func LoginPageURL(code LoginError) string {
 		return LoginPagePath
 	}
 
-	return LoginPagePath + "?" + LoginQueryParam + "=" + string(code)
+	return LoginPagePath + "?" + loginQueryParam + "=" + string(code)
 }
 
 func LogFailure(failure *LoginFailure) {
