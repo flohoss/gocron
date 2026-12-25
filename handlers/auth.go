@@ -123,13 +123,15 @@ func (ah *AuthHandler) logoutHandler(ctx context.Context, _ *struct{}) (*logoutR
 }
 
 func (ah *AuthHandler) meHandler(ctx context.Context, _ *struct{}) (*currentUserResponse, error) {
-	if !ah.Auth.Enabled() {
-		return &currentUserResponse{Body: currentUserBody{AuthEnabled: false}}, nil
+	enabled := ah.Auth.Enabled()
+	authenticated := false
+	if enabled {
+		_, err := ah.Auth.Authenticate(echoContextFrom(ctx))
+		authenticated = err == nil
 	}
 
-	if _, err := ah.Auth.Authenticate(echoContextFrom(ctx)); err != nil {
-		return &currentUserResponse{Body: currentUserBody{AuthEnabled: true}}, nil
-	}
-
-	return &currentUserResponse{Body: currentUserBody{Authenticated: true, AuthEnabled: true}}, nil
+	return &currentUserResponse{Body: currentUserBody{
+		Authenticated: authenticated,
+		AuthEnabled:   enabled,
+	}}, nil
 }
