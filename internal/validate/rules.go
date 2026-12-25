@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
@@ -38,11 +37,7 @@ func registerRules() {
 
 func isConfigFile(fl validator.FieldLevel) bool {
 	path := filepath.Clean(fl.Field().String())
-	if path == "." || path == string(filepath.Separator) {
-		return false
-	}
-
-	if slices.Contains(strings.Split(path, string(filepath.Separator)), "..") {
+	if !filepath.IsAbs(path) && !filepath.IsLocal(path) {
 		return false
 	}
 
