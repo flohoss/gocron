@@ -215,30 +215,21 @@ func TestSetupRouter_WithAuth_DocumentsSessionScheme(t *testing.T) {
 func chdirRepoRoot(t *testing.T) {
 	t.Helper()
 
-	original, err := os.Getwd()
+	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatalf("failed to get working directory: %v", err)
 	}
 
-	for !fileExists(filepath.Join(original, "go.mod")) {
-		parent := filepath.Dir(original)
-		if parent == original {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
 			t.Fatal("failed to locate the repository root")
 		}
-		original = parent
+		dir = parent
 	}
 
-	if err := os.Chdir(original); err != nil {
-		t.Fatalf("failed to chdir to repo root: %v", err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chdir(original); err != nil {
-			t.Errorf("failed to restore working directory: %v", err)
-		}
-	})
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	t.Chdir(dir)
 }
