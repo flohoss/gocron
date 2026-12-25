@@ -19,20 +19,10 @@ func newTestConfigStore(t *testing.T) *config.Store {
 func loadTestConfig(t *testing.T, store *config.Store) {
 	t.Helper()
 
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("jobs", []map[string]any{{
-		"name":     "Router Test Job",
-		"commands": []string{"echo test"},
-	}})
-	if err := store.Load(v); err != nil {
-		t.Fatalf("failed to load test config: %v", err)
-	}
+	loadConfig(t, store, nil)
 }
 
-func loadServerConfig(t *testing.T, store *config.Store, configure func(v *viper.Viper)) {
+func loadConfig(t *testing.T, store *config.Store, configure func(v *viper.Viper)) {
 	t.Helper()
 
 	v := viper.New()
@@ -43,7 +33,9 @@ func loadServerConfig(t *testing.T, store *config.Store, configure func(v *viper
 		"name":     "Router Test Job",
 		"commands": []string{"echo test"},
 	}})
-	configure(v)
+	if configure != nil {
+		configure(v)
+	}
 	if err := store.Load(v); err != nil {
 		t.Fatalf("failed to load test config: %v", err)
 	}
@@ -51,7 +43,7 @@ func loadServerConfig(t *testing.T, store *config.Store, configure func(v *viper
 
 func loadRateLimitConfig(t *testing.T, store *config.Store, enabled bool, rate float64, burst int) {
 	t.Helper()
-	loadServerConfig(t, store, func(v *viper.Viper) {
+	loadConfig(t, store, func(v *viper.Viper) {
 		v.Set("server.rate_limit.enabled", enabled)
 		v.Set("server.rate_limit.rate", rate)
 		v.Set("server.rate_limit.burst", burst)
@@ -60,14 +52,14 @@ func loadRateLimitConfig(t *testing.T, store *config.Store, enabled bool, rate f
 
 func loadCORSOrigins(t *testing.T, store *config.Store, origins []string) {
 	t.Helper()
-	loadServerConfig(t, store, func(v *viper.Viper) {
+	loadConfig(t, store, func(v *viper.Viper) {
 		v.Set("server.cors.allow_origins", origins)
 	})
 }
 
 func loadTrustedProxies(t *testing.T, store *config.Store, proxies []string) {
 	t.Helper()
-	loadServerConfig(t, store, func(v *viper.Viper) {
+	loadConfig(t, store, func(v *viper.Viper) {
 		v.Set("server.trusted_proxies", proxies)
 	})
 }

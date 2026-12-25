@@ -35,18 +35,12 @@ func (m *mockCommandsService) ExecuteCommand(cmdString, jobSlug string) error {
 
 func loadCommandTestConfig(t *testing.T, store *config.Store) {
 	t.Helper()
-
-	v := viper.New()
-	v.Set("time_zone", "UTC")
-	v.Set("server.address", "127.0.0.1")
-	v.Set("server.port", 8156)
-	v.Set("jobs", []map[string]any{{
-		"name":     "Slug Forward Test Job",
-		"commands": []string{"echo test"},
-	}})
-	if err := store.Load(v); err != nil {
-		t.Fatalf("failed to load test config: %v", err)
-	}
+	loadConfig(t, store, func(v *viper.Viper) {
+		v.Set("jobs", []map[string]any{{
+			"name":     "Slug Forward Test Job",
+			"commands": []string{"echo test"},
+		}})
+	})
 }
 
 func TestNewCommandHandler_AssignsService(t *testing.T) {
