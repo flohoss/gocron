@@ -6,11 +6,28 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/adapters/humaecho"
 	"github.com/flohoss/gocron/internal/auth"
 	"github.com/labstack/echo/v5"
 )
 
 const sessionScheme = "cookieAuth"
+
+func requireSession(api huma.API, authService *auth.Auth) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		if !authService.Enabled() {
+			next(ctx)
+			return
+		}
+
+		if _, err := authService.Authenticate(humaecho.Unwrap(ctx)); err != nil {
+			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
+			return
+		}
+
+		next(ctx)
+	}
+}
 
 type AuthHandler struct {
 	Auth *auth.Auth

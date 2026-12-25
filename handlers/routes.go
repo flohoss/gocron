@@ -197,20 +197,19 @@ func SetupRouter(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *Comma
 		},
 	}
 
-	// Only the routes registered on this API carry the session check. Echo
-	// applies group middleware by route, so the public spec, docs, schemas, SPA
-	// shell, assets and the auth lifecycle stay open without any skipper.
-	api := humaecho.NewWithGroup(e, e.Group("", authService.Middleware()), h)
+	api := humaecho.New(e, h)
+	protected := huma.NewGroup(api)
+	protected.UseMiddleware(requireSession(api, authService))
 
 	e.GET("/api/events", authService.Middleware()(jh.JobService.GetHandler()))
-	huma.Register(api, ch.executeCommandOperation(), ch.executeCommandHandler)
-	huma.Register(api, jh.listJobsOperation(), jh.listJobsHandler)
-	huma.Register(api, jh.listRunsOperation(), jh.listRunsHandler)
-	huma.Register(api, jh.executeJobsOperation(), jh.executeJobsHandler)
-	huma.Register(api, jh.executeJobOperation(), jh.executeJobHandler)
-	huma.Register(api, jh.changeJobOperation(), jh.changeJobHandler)
+	huma.Register(protected, ch.executeCommandOperation(), ch.executeCommandHandler)
+	huma.Register(protected, jh.listJobsOperation(), jh.listJobsHandler)
+	huma.Register(protected, jh.listRunsOperation(), jh.listRunsHandler)
+	huma.Register(protected, jh.executeJobsOperation(), jh.executeJobsHandler)
+	huma.Register(protected, jh.executeJobOperation(), jh.executeJobHandler)
+	huma.Register(protected, jh.changeJobOperation(), jh.changeJobHandler)
 
-	ah.Register(humaecho.New(e, h))
+	ah.Register(api)
 	e.GET(auth.LoginRoute, ah.loginHandler)
 	e.GET(auth.CallbackRoute, ah.callbackHandler)
 
