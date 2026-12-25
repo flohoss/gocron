@@ -28,7 +28,7 @@ func healthHandler(c *echo.Context) error {
 	return c.String(http.StatusOK, ".")
 }
 
-func InitRouter(cfg *config.Store) *echo.Echo {
+func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
 		Logger:      slog.Default(),
 		IPExtractor: dynamicIPExtractor(cfg),
@@ -51,6 +51,7 @@ func InitRouter(cfg *config.Store) *echo.Echo {
 	}))
 
 	e.Renderer = initTemplates()
+	registerRoutes(e, authService, jh, ch, ah)
 
 	return e
 }
@@ -179,7 +180,7 @@ func (d *dynamicRateLimiter) AllowContext(c *echo.Context, identifier string) (b
 	return d.current().AllowContext(c, identifier)
 }
 
-func SetupRouter(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {
+func registerRoutes(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {
 	e.GET("/health", healthHandler)
 	e.HEAD("/health", healthHandler)
 

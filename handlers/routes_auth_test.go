@@ -68,10 +68,7 @@ func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
 	ah := NewAuthHandler(authService)
 
-	e := InitRouter(cfg)
-	SetupRouter(e, authService, jh, ch, ah)
-
-	return e, authService
+	return NewRouter(cfg, authService, jh, ch, ah), authService
 }
 
 func startSessionCookie(t *testing.T, authService *auth.Auth) *http.Cookie {
@@ -117,8 +114,7 @@ func TestSetupRouter_WithoutAuth_DisablesTheOIDCHandshake(t *testing.T) {
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
 	ah := NewAuthHandler(authService)
 
-	e := InitRouter(cfg)
-	SetupRouter(e, authService, jh, ch, ah)
+	e := NewRouter(cfg, authService, jh, ch, ah)
 
 	for _, path := range []string{"/api/auth/login", "/api/auth/callback?code=x&state=y"} {
 		if got := statusOf(e, http.MethodGet, path); got != http.StatusNotFound {
