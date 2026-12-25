@@ -37,13 +37,6 @@ func (p *provider) warm() {
 	}()
 }
 
-func (p *provider) isResolved() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	return p.state != nil
-}
-
 func (p *provider) resolve() (*providerState, error) {
 	opts := p.settings()
 	key := opts.IssuerURL + "|" + opts.ClientID

@@ -109,6 +109,13 @@ func handleCallbackWithCookie(auth *Auth, target, stateValue string) (*LoginResu
 	return auth.HandleCallback(echoContext(httptest.NewRecorder(), req))
 }
 
+func (p *provider) isResolved() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.state != nil
+}
+
 func requestWithStateCookie(value string) *http.Request {
 	req := httptest.NewRequest(http.MethodGet, CallbackRoute, nil)
 	req.AddCookie(&http.Cookie{Name: stateCookieName, Value: value})
