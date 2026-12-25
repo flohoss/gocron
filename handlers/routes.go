@@ -30,8 +30,9 @@ func healthHandler(c *echo.Context) error {
 
 func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
-		Logger:      slog.Default(),
-		IPExtractor: dynamicIPExtractor(cfg),
+		Logger:          slog.Default(),
+		IPExtractor:     dynamicExtractor(cfg, buildIPExtractor),
+		SchemeExtractor: dynamicExtractor(cfg, buildSchemeExtractor),
 		// Group middleware must stay scoped to the routes registered through
 		// the group. Without this flag Echo auto-registers 404 catch-alls for
 		// every group with middleware, which would run the session check on
@@ -70,11 +71,7 @@ func buildRequestLoggerMiddleware(cfg *config.Store) echo.MiddlewareFunc {
 	}
 }
 
-func buildIPExtractor(trustedProxies []string) echo.IPExtractor {
-	if len(trustedProxies) == 0 {
-		return echo.ExtractIPDirect()
-	}
-
+func trustOptions(trustedProxies []string) []echo.TrustOption {
 	options := []echo.TrustOption{
 		echo.TrustLoopback(false),
 		echo.TrustLinkLocal(false),
@@ -89,30 +86,46 @@ func buildIPExtractor(trustedProxies []string) echo.IPExtractor {
 		options = append(options, echo.TrustIPRange(network))
 	}
 
-	return echo.ExtractIPFromXFFHeader(options...)
+	return options
 }
 
-func dynamicIPExtractor(cfg *config.Store) echo.IPExtractor {
+func buildIPExtractor(trustedProxies []string) echo.IPExtractor {
+	if len(trustedProxies) == 0 {
+		return echo.ExtractIPDirect()
+	}
+
+	return echo.ExtractIPFromXFFHeader(trustOptions(trustedProxies)...)
+}
+
+func buildSchemeExtractor(trustedProxies []string) echo.SchemeExtractor {
+	if len(trustedProxies) == 0 {
+		return echo.ExtractSchemeDirect()
+	}
+
+	return echo.ExtractSchemeFromHeaders(trustOptions(trustedProxies)...)
+}
+
+func dynamicExtractor[T ~func(*http.Request) string](cfg *config.Store, build func([]string) T) T {
 	var (
 		mu        sync.Mutex
 		key       string
-		extractor echo.IPExtractor
+		extractor T
 	)
 
-	return func(r *http.Request) string {
+	return T(func(r *http.Request) string {
 		proxies := cfg.TrustedProxies()
 		proxyKey := strings.Join(proxies, ",")
 
 		mu.Lock()
 		if extractor == nil || proxyKey != key {
 			key = proxyKey
-			extractor = buildIPExtractor(proxies)
+			extractor = build(proxies)
 		}
 		current := extractor
 		mu.Unlock()
 
 		return current(r)
-	}
+	})
 }
 
 func buildCORSMiddleware(cfg *config.Store) echo.MiddlewareFunc {

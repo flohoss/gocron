@@ -405,9 +405,9 @@ func TestCallbackURL_PrefersAppURL(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	_, req := newTestContext(http.MethodGet, "http://internal:8156/api/auth/login")
+	rec, req := newTestContext(http.MethodGet, "http://internal:8156/api/auth/login")
 
-	if got, want := auth.callbackURL(req, auth.options()), "https://app.example.com/api/auth/callback"; got != want {
+	if got, want := auth.callbackURL(echoContext(rec, req), auth.options()), "https://app.example.com/api/auth/callback"; got != want {
 		t.Fatalf("callbackURL() = %q, want %q", got, want)
 	}
 }
@@ -415,10 +415,12 @@ func TestCallbackURL_PrefersAppURL(t *testing.T) {
 func TestCallbackURL_DerivesFromRequest(t *testing.T) {
 	auth := newTestAuth(t)
 
-	_, req := newTestContext(http.MethodGet, "https://app.example.com:8156/api/auth/login")
+	rec, req := newTestContext(http.MethodGet, "http://app.example.com:8156/api/auth/login")
+	// Echo trusts forwarding headers only from loopback, link-local and private peers.
+	req.RemoteAddr = "127.0.0.1:54321"
 	req.Header.Set("X-Forwarded-Proto", "https")
 
-	if got, want := auth.callbackURL(req, auth.options()), "https://app.example.com:8156/api/auth/callback"; got != want {
+	if got, want := auth.callbackURL(echoContext(rec, req), auth.options()), "https://app.example.com:8156/api/auth/callback"; got != want {
 		t.Fatalf("callbackURL() = %q, want %q", got, want)
 	}
 }

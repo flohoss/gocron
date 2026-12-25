@@ -57,6 +57,42 @@ func TestBuildIPExtractor_IgnoresInvalidEntries(t *testing.T) {
 	}
 }
 
+func TestBuildSchemeExtractor_DefaultsToDirectConnection(t *testing.T) {
+	extractor := buildSchemeExtractor(nil)
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set(echo.HeaderXForwardedProto, "https")
+
+	if got := extractor(req); got != "http" {
+		t.Fatalf("expected the direct connection scheme, got %q", got)
+	}
+}
+
+func TestBuildSchemeExtractor_UsesForwardedProtoFromTrustedProxy(t *testing.T) {
+	extractor := buildSchemeExtractor([]string{"10.0.0.0/8"})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.0.0.5:1234"
+	req.Header.Set(echo.HeaderXForwardedProto, "https")
+
+	if got := extractor(req); got != "https" {
+		t.Fatalf("expected the forwarded proto from a trusted proxy, got %q", got)
+	}
+}
+
+func TestBuildSchemeExtractor_IgnoresForwardedProtoFromUntrustedPeer(t *testing.T) {
+	extractor := buildSchemeExtractor([]string{"10.0.0.0/8"})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "198.51.100.7:1234"
+	req.Header.Set(echo.HeaderXForwardedProto, "https")
+
+	if got := extractor(req); got != "http" {
+		t.Fatalf("expected the direct connection scheme for an untrusted peer, got %q", got)
+	}
+}
+
 func TestBuildRateLimitMiddleware_DisabledIsNoop(t *testing.T) {
 	cfg := newTestConfigStore(t)
 	limiter := buildRateLimitMiddleware(cfg)
@@ -203,7 +239,7 @@ func TestBuildCORSMiddleware_AdvertisesEchoDefaultMethods(t *testing.T) {
 func TestDynamicIPExtractor_FollowsTrustedProxiesReload(t *testing.T) {
 	cfg := newTestConfigStore(t)
 
-	extractor := dynamicIPExtractor(cfg)
+	extractor := dynamicExtractor(cfg, buildIPExtractor)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "10.0.0.5:1234"
 	req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.9")

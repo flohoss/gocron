@@ -96,10 +96,10 @@ func (a *Auth) ClearSession(c *echo.Context) {
 }
 
 func (a *Auth) StartLogin(c *echo.Context, redirect string) error {
-	w, r := c.Response(), c.Request()
+	w := c.Response()
 	opts := a.options()
 
-	login, _, err := a.provider.oauthConfig(a.callbackURL(r, opts))
+	login, _, err := a.provider.oauthConfig(a.callbackURL(c, opts))
 	if err != nil {
 		return err
 	}
@@ -135,7 +135,7 @@ func (a *Auth) HandleCallback(c *echo.Context) (*LoginResult, *LoginFailure) {
 		return nil, &LoginFailure{Code: LoginErrorExpired, Cause: ErrStateMismatch}
 	}
 
-	subject, err := a.provider.exchange(r.Context(), r.URL.Query().Get("code"), verifier, a.callbackURL(r, opts))
+	subject, err := a.provider.exchange(r.Context(), r.URL.Query().Get("code"), verifier, a.callbackURL(c, opts))
 	if err != nil {
 		return nil, &LoginFailure{Code: ClassifyLoginError(err), Cause: err}
 	}
@@ -182,10 +182,10 @@ func (a *Auth) clearLoginState(w http.ResponseWriter, opts Options) {
 	http.SetCookie(w, newCookie(stateCookieName, "", -1, time.Time{}, opts.CookieSecure))
 }
 
-func (a *Auth) callbackURL(r *http.Request, opts Options) string {
+func (a *Auth) callbackURL(c *echo.Context, opts Options) string {
 	if opts.AppURL != "" {
 		return strings.TrimSuffix(opts.AppURL, "/") + CallbackRoute
 	}
 
-	return scheme(r) + "://" + r.Host + CallbackRoute
+	return c.Scheme() + "://" + c.Request().Host + CallbackRoute
 }
