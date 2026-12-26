@@ -80,7 +80,7 @@ type Job struct {
 	Timeout         *time.Duration `mapstructure:"timeout" validate:"omitempty,gte=0" json:"timeout,omitempty"`
 	Retries         *int           `mapstructure:"retries" validate:"omitempty,gte=0" json:"retries,omitempty"`
 	Envs            []Env          `mapstructure:"envs" validate:"dive" json:"-"`
-	Commands        []string       `mapstructure:"commands" validate:"required" json:"-"`
+	Commands        []string       `mapstructure:"commands" validate:"required,min=1,dive,required" json:"-"`
 	Disabled        bool           `json:"disabled"`
 }
 
