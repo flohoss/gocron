@@ -784,6 +784,8 @@ func TestValidateAndLoadConfig_RejectsJobWithoutCommands(t *testing.T) {
 	}{
 		{"empty list", map[string]any{"name": "No Commands", "commands": []string{}}, "commands"},
 		{"empty entry", map[string]any{"name": "Blank Command", "commands": []string{""}}, "commands[0]"},
+		{"whitespace entry", map[string]any{"name": "Whitespace Command", "commands": []string{"   \t\n"}}, "commands[0]"},
+		{"whitespace after command", map[string]any{"name": "Mixed Commands", "commands": []string{"echo ok", "  "}}, "commands[1]"},
 		{"omitted", map[string]any{"name": "Missing Commands"}, "commands"},
 	}
 	for _, tc := range cases {
