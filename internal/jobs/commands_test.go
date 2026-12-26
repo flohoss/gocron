@@ -367,19 +367,7 @@ func TestExecuteWithEnv_LiteralDollarIsPreserved(t *testing.T) {
 	}
 }
 
-func TestExecuteWithEnv_EscapedDollarStaysLiteral(t *testing.T) {
-	env := []string{"EXECUTE_TEST_VALUE=from-env"}
-	out, err := executeWithEnv(`echo \$EXECUTE_TEST_VALUE $EXECUTE_TEST_VALUE\$`, expansionTestSettings(), env)
-	if err != nil {
-		t.Fatalf("expected success, got %v", err)
-	}
-	if got := strings.TrimSpace(out); got != "$EXECUTE_TEST_VALUE from-env$" {
-		t.Fatalf("expected escaped dollar to stay literal, got %q", got)
-	}
-}
-
 func TestTokenizeCommand(t *testing.T) {
-	lookup := func(key string) string { return "<" + key + ">" }
 	tests := []struct {
 		input string
 		want  []string
@@ -392,12 +380,14 @@ func TestTokenizeCommand(t *testing.T) {
 		{input: `echo mixed'quote in'word`, want: []string{"echo", "mixedquote inword"}},
 		{input: `echo it\ has\ spaces`, want: []string{"echo", "it has spaces"}},
 		{input: "echo\ttab\ttoken", want: []string{"echo", "tab", "token"}},
-		{input: `echo '$A' "$A" $A`, want: []string{"echo", "$A", "<A>", "<A>"}},
-		{input: `echo '$A'$B $A"B" \$A$B`, want: []string{"echo", "$A<B>", "<A>B", "$A<B>"}},
+		{input: `echo '$A' "$A" $A`, want: []string{"echo", "$A", "valA", "valA"}},
+		{input: `echo '$A'$B $A"B" \$A$B`, want: []string{"echo", "$AvalB", "valAB", "$AvalB"}},
+		{input: `echo "\"x\""`, want: []string{"echo", `"x"`}},
 	}
 
+	env := []string{"A=valA", "B=valB"}
 	for _, tt := range tests {
-		got, err := tokenizeCommand(tt.input, lookup)
+		got, err := tokenizeCommand(tt.input, env)
 		if err != nil {
 			t.Errorf("tokenizeCommand(%q): unexpected error %v", tt.input, err)
 			continue
@@ -410,13 +400,36 @@ func TestTokenizeCommand(t *testing.T) {
 
 func TestTokenizeCommand_UnterminatedQuoteRejected(t *testing.T) {
 	for _, input := range []string{`echo "unterminated`, `echo 'unterminated`, `echo ok "then bad`} {
-		_, err := tokenizeCommand(input, os.Getenv)
+		_, err := tokenizeCommand(input, nil)
 		if err == nil {
 			t.Errorf("tokenizeCommand(%q): expected unterminated quote error, got nil", input)
 			continue
 		}
 		if !strings.Contains(err.Error(), "unterminated quote") {
 			t.Errorf("tokenizeCommand(%q): unexpected error %v", input, err)
+		}
+	}
+}
+
+func TestExecuteWithEnv_EscapedDollarStaysLiteral(t *testing.T) {
+	env := []string{"EXECUTE_TEST_VALUE=from-env"}
+	out, err := executeWithEnv(`echo \$EXECUTE_TEST_VALUE $EXECUTE_TEST_VALUE\$`, expansionTestSettings(), env)
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if got := strings.TrimSpace(out); got != "$EXECUTE_TEST_VALUE from-env$" {
+		t.Fatalf("expected escaped dollar to stay literal, got %q", got)
+	}
+}
+
+func TestExecuteWithEnv_CommandSubstitutionRejected(t *testing.T) {
+	for _, cmd := range []string{"echo $(echo hi)", "echo `echo hi`"} {
+		_, err := executeWithEnv(cmd, expansionTestSettings(), nil)
+		if err == nil {
+			t.Fatalf("executeWithEnv(%q): expected error, got nil", cmd)
+		}
+		if !strings.Contains(err.Error(), "unexpected command substitution") {
+			t.Fatalf("executeWithEnv(%q): unexpected error %v", cmd, err)
 		}
 	}
 }
