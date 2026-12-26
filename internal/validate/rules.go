@@ -29,7 +29,7 @@ func registerRules() {
 		{configFileTag, "{0} must be a path to a .yaml or .yml file", isConfigFile},
 		{corsOriginTag, "{0} must be '*' or a scheme://host origin without a trailing slash", allowAllOriginsOrOrigin},
 		{envKeyTag, "{0} must be a valid environment variable name", isValidEnvKey},
-		{notBlankTag, "{0} must not be blank", isNotBlank},
+		{notBlankTag, "{0} must not be empty or only whitespace", isNotBlank},
 	} {
 		if err := RegisterRule(rule.tag, rule.message, rule.fn); err != nil {
 			panic(err)
