@@ -190,6 +190,28 @@ func TestIsValidEnvKey(t *testing.T) {
 	}
 }
 
+func TestIsNotBlank(t *testing.T) {
+	cases := []struct {
+		name  string
+		value string
+		ok    bool
+	}{
+		{name: "text", value: "echo hi", ok: true},
+		{name: "surrounding whitespace", value: "  echo hi  ", ok: true},
+		{name: "empty", value: "", ok: false},
+		{name: "spaces", value: "   ", ok: false},
+		{name: "tabs and newlines", value: "\t\n", ok: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Var(tc.value, notBlankTag) == nil; got != tc.ok {
+				t.Fatalf("isNotBlank(%q) valid = %v, want %v", tc.value, got, tc.ok)
+			}
+		})
+	}
+}
+
 func TestAllowAllOriginsOrOrigin(t *testing.T) {
 	cases := []struct {
 		origin string

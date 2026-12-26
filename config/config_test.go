@@ -776,6 +776,37 @@ func TestValidateAndLoadConfig_RejectsDuplicateJobSlug(t *testing.T) {
 	}
 }
 
+func TestValidateAndLoadConfig_RejectsJobWithoutCommands(t *testing.T) {
+	cases := []struct {
+		name string
+		job  map[string]any
+		want string
+	}{
+		{"empty list", map[string]any{"name": "No Commands", "commands": []string{}}, "commands"},
+		{"empty entry", map[string]any{"name": "Blank Command", "commands": []string{""}}, "commands[0]"},
+		{"whitespace entry", map[string]any{"name": "Whitespace Command", "commands": []string{"   \t\n"}}, "commands[0]"},
+		{"whitespace after command", map[string]any{"name": "Mixed Commands", "commands": []string{"echo ok", "  "}}, "commands[1]"},
+		{"omitted", map[string]any{"name": "Missing Commands"}, "commands"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := viper.New()
+			v.Set("time_zone", "UTC")
+			v.Set("server.address", "127.0.0.1")
+			v.Set("server.port", 8156)
+			v.Set("jobs", []map[string]any{tc.job})
+
+			err := loadTestConfig(v)
+			if err == nil {
+				t.Fatal("expected a validation error, got nil")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected the error to mention %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestValidateAndLoadConfig_RejectsInvalidDuration(t *testing.T) {
 	v := viper.New()
 	v.Set("time_zone", "UTC")

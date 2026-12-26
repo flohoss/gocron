@@ -13,6 +13,7 @@ const (
 	configFileTag = "config_file"
 	corsOriginTag = "cors_origin"
 	envKeyTag     = "env_key"
+	notBlankTag   = "not_blank"
 
 	wildcardOrigin = "*"
 )
@@ -28,6 +29,7 @@ func registerRules() {
 		{configFileTag, "{0} must be a path to a .yaml or .yml file", isConfigFile},
 		{corsOriginTag, "{0} must be '*' or a scheme://host origin without a trailing slash", allowAllOriginsOrOrigin},
 		{envKeyTag, "{0} must be a valid environment variable name", isValidEnvKey},
+		{notBlankTag, "{0} must not be empty or only whitespace", isNotBlank},
 	} {
 		if err := RegisterRule(rule.tag, rule.message, rule.fn); err != nil {
 			panic(err)
@@ -61,4 +63,8 @@ func allowAllOriginsOrOrigin(fl validator.FieldLevel) bool {
 
 func isValidEnvKey(fl validator.FieldLevel) bool {
 	return envKeyPattern.MatchString(fl.Field().String())
+}
+
+func isNotBlank(fl validator.FieldLevel) bool {
+	return strings.TrimSpace(fl.Field().String()) != ""
 }
