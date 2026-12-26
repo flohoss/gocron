@@ -17,6 +17,7 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/spf13/viper v1.21.0
 	golang.org/x/oauth2 v0.38.0
+	mvdan.cc/sh/v3 v3.15.0
 )
 
 require (

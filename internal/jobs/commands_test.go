@@ -371,20 +371,23 @@ func TestTokenizeCommand(t *testing.T) {
 	tests := []struct {
 		input string
 		want  []string
-		sing  []bool
 	}{
-		{input: "echo hello", want: []string{"echo", "hello"}, sing: []bool{false, false}},
-		{input: "echo   lots   of   spaces  ", want: []string{"echo", "lots", "of", "spaces"}, sing: []bool{false, false, false, false}},
-		{input: `echo "quoted text"`, want: []string{"echo", "quoted text"}, sing: []bool{false, false}},
-		{input: `echo 'single words' "double words"`, want: []string{"echo", "single words", "double words"}, sing: []bool{false, true, false}},
-		{input: `sh -c 'echo "hello world" | grep world'`, want: []string{"sh", "-c", `echo "hello world" | grep world`}, sing: []bool{false, false, true}},
-		{input: `echo mixed'quote in'word`, want: []string{"echo", "mixedquote inword"}, sing: []bool{false, true}},
-		{input: `echo it\ has\ spaces`, want: []string{"echo", "it has spaces"}, sing: []bool{false, false}},
-		{input: "echo\ttab\ttoken", want: []string{"echo", "tab", "token"}, sing: []bool{false, false, false}},
+		{input: "echo hello", want: []string{"echo", "hello"}},
+		{input: "echo   lots   of   spaces  ", want: []string{"echo", "lots", "of", "spaces"}},
+		{input: `echo "quoted text"`, want: []string{"echo", "quoted text"}},
+		{input: `echo 'single words' "double words"`, want: []string{"echo", "single words", "double words"}},
+		{input: `sh -c 'echo "hello world" | grep world'`, want: []string{"sh", "-c", `echo "hello world" | grep world`}},
+		{input: `echo mixed'quote in'word`, want: []string{"echo", "mixedquote inword"}},
+		{input: `echo it\ has\ spaces`, want: []string{"echo", "it has spaces"}},
+		{input: "echo\ttab\ttoken", want: []string{"echo", "tab", "token"}},
+		{input: `echo '$A' "$A" $A`, want: []string{"echo", "$A", "valA", "valA"}},
+		{input: `echo '$A'$B $A"B" \$A$B`, want: []string{"echo", "$AvalB", "valAB", "$AvalB"}},
+		{input: `echo "\"x\""`, want: []string{"echo", `"x"`}},
 	}
 
+	env := []string{"A=valA", "B=valB"}
 	for _, tt := range tests {
-		got, sing, err := tokenizeCommand(tt.input)
+		got, err := tokenizeCommand(tt.input, env)
 		if err != nil {
 			t.Errorf("tokenizeCommand(%q): unexpected error %v", tt.input, err)
 			continue
@@ -392,24 +395,41 @@ func TestTokenizeCommand(t *testing.T) {
 		if strings.Join(got, "\x00") != strings.Join(tt.want, "\x00") {
 			t.Errorf("tokenizeCommand(%q) = %q, want %q", tt.input, got, tt.want)
 		}
-		for i, wantSingle := range tt.sing {
-			if i >= len(sing) || sing[i] != wantSingle {
-				t.Errorf("tokenizeCommand(%q) singleQuoted[%d] = %v, want %v", tt.input, i, sing[i], wantSingle)
-				break
-			}
-		}
 	}
 }
 
 func TestTokenizeCommand_UnterminatedQuoteRejected(t *testing.T) {
 	for _, input := range []string{`echo "unterminated`, `echo 'unterminated`, `echo ok "then bad`} {
-		_, _, err := tokenizeCommand(input)
+		_, err := tokenizeCommand(input, nil)
 		if err == nil {
 			t.Errorf("tokenizeCommand(%q): expected unterminated quote error, got nil", input)
 			continue
 		}
 		if !strings.Contains(err.Error(), "unterminated quote") {
 			t.Errorf("tokenizeCommand(%q): unexpected error %v", input, err)
+		}
+	}
+}
+
+func TestExecuteWithEnv_EscapedDollarStaysLiteral(t *testing.T) {
+	env := []string{"EXECUTE_TEST_VALUE=from-env"}
+	out, err := executeWithEnv(`echo \$EXECUTE_TEST_VALUE $EXECUTE_TEST_VALUE\$`, expansionTestSettings(), env)
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if got := strings.TrimSpace(out); got != "$EXECUTE_TEST_VALUE from-env$" {
+		t.Fatalf("expected escaped dollar to stay literal, got %q", got)
+	}
+}
+
+func TestExecuteWithEnv_CommandSubstitutionRejected(t *testing.T) {
+	for _, cmd := range []string{"echo $(echo hi)", "echo `echo hi`"} {
+		_, err := executeWithEnv(cmd, expansionTestSettings(), nil)
+		if err == nil {
+			t.Fatalf("executeWithEnv(%q): expected error, got nil", cmd)
+		}
+		if !strings.Contains(err.Error(), "unexpected command substitution") {
+			t.Fatalf("executeWithEnv(%q): unexpected error %v", cmd, err)
 		}
 	}
 }

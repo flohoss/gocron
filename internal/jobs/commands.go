@@ -8,6 +8,9 @@ import (
 	"os/exec"
 	"strings"
 
+	"mvdan.cc/sh/v3/expand"
+	"mvdan.cc/sh/v3/syntax"
+
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/commands"
 	"github.com/flohoss/gocron/internal/events"
@@ -69,16 +72,9 @@ func executeWithEnv(cmdString string, settings config.TerminalSettings, env []st
 		return commands.ExecuteCommandWithEnv(context.Background(), cmdString, 0, env)
 	}
 
-	parts, quotedSingle, err := tokenizeCommand(cmdString)
+	parts, err := tokenizeCommand(cmdString, env)
 	if err != nil {
 		return "", err
-	}
-	lookup := environLookup(env)
-	for i, part := range parts {
-		if quotedSingle[i] {
-			continue
-		}
-		parts[i] = os.Expand(part, expansionLookup(lookup))
 	}
 
 	cmdName := parts[0]
@@ -113,57 +109,31 @@ func executeWithEnv(cmdString string, settings config.TerminalSettings, env []st
 	return string(out), nil
 }
 
-func tokenizeCommand(cmdString string) ([]string, []bool, error) {
-	var parts []string
-	var quotedSingle []bool
-	var current strings.Builder
-	started := false
-	quote := rune(0)
-	singleQuoted := false
-
-	flush := func() {
-		if !started {
-			return
+func tokenizeCommand(cmdString string, env []string) ([]string, error) {
+	parser := syntax.NewParser(syntax.Variant(syntax.LangPOSIX))
+	var words []*syntax.Word
+	if err := parser.Words(strings.NewReader(cmdString), func(word *syntax.Word) bool {
+		words = append(words, word)
+		return true
+	}); err != nil {
+		var parseErr syntax.ParseError
+		if errors.As(err, &parseErr) && strings.Contains(parseErr.Text, "without closing quote") {
+			return nil, errors.New("unterminated quote in command")
 		}
-		parts = append(parts, current.String())
-		quotedSingle = append(quotedSingle, singleQuoted)
-		current.Reset()
-		started = false
-		singleQuoted = false
+		return nil, fmt.Errorf("invalid command: %w", err)
+	}
+	if len(words) == 0 {
+		return nil, errors.New("empty command")
 	}
 
-	runes := []rune(cmdString)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		switch {
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				current.WriteRune(r)
-			}
-		case r == '"' || r == '\'':
-			quote = r
-			singleQuoted = singleQuoted || r == '\''
-			started = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			flush()
-		case r == '\\' && i+1 < len(runes):
-			current.WriteRune(runes[i+1])
-			started = true
-			i++
-		default:
-			current.WriteRune(r)
-			started = true
+	cfg := &expand.Config{Env: expand.ListEnviron(append(os.Environ(), env...)...)}
+	parts := make([]string, 0, len(words))
+	for _, word := range words {
+		part, err := expand.Literal(cfg, word)
+		if err != nil {
+			return nil, err
 		}
+		parts = append(parts, part)
 	}
-	flush()
-
-	if quote != 0 {
-		return nil, nil, fmt.Errorf("unterminated quote in command")
-	}
-	if len(parts) == 0 {
-		return nil, nil, errors.New("empty command")
-	}
-	return parts, quotedSingle, nil
+	return parts, nil
 }
