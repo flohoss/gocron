@@ -3,7 +3,7 @@ name: Build, Push Docker Image, and Create Release
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - '[0-9]*.*.*'
   workflow_dispatch:
 
 env:
@@ -35,13 +35,14 @@ jobs:
       - name: Set build variables
         id: build-vars
         run: |
-          # Validate tag format
-          if [[ ! "${{ github.ref_name }}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid tag format: ${{ github.ref_name }}"
+          TAG="${GITHUB_REF_NAME}"
+
+          if [[ ! "${TAG}" =~ ^[0-9]{4}\.(0[1-9]|1[0-2])\.[0-9]+$ ]]; then
+            echo "Invalid tag format: ${TAG}"
             exit 1
           fi
 
-          APP_VERSION="${{ github.ref_name }}"
+          APP_VERSION="${TAG}"
           BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
           REPO_URL="https://github.com/${{ github.repository }}"
 
@@ -59,24 +60,22 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=semver,pattern=v{{version}}
-            type=semver,pattern=v{{major}}.{{minor}}
-            type=semver,pattern=v{{major}}
             type=raw,value=latest
+            type=raw,value=${{ steps.build-vars.outputs.APP_VERSION }}
           labels: |
             maintainer=${{ github.actor }}
             org.opencontainers.image.title=GoCron
             org.opencontainers.image.licenses=MIT
             org.opencontainers.image.description=GoCron - A simple cron task scheduler built with Go and Vue.js
             org.opencontainers.image.vendor=${{ github.repository_owner }}
-            org.opencontainers.image.version=${{ github.ref_name }}
+            org.opencontainers.image.version=${{ steps.build-vars.outputs.APP_VERSION }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.authors=${{ github.actor }}
             org.opencontainers.image.url=https://github.com/${{ github.repository }}
             org.opencontainers.image.documentation=https://github.com/${{ github.repository }}#readme
             org.opencontainers.image.created=${{ steps.build-vars.outputs.BUILD_TIME }}
-            org.opencontainers.image.ref.name=${{ github.ref_name }}
+            org.opencontainers.image.ref.name=${{ steps.build-vars.outputs.APP_VERSION }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -125,15 +124,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          BINARY_VERSION="${APP_VERSION#v}"
-
           rm -rf dist
           mkdir -p dist
 
           extract_binary() {
             local arch="$1"
             local platform="linux/${arch}"
-            local binary_name="gocron_${BINARY_VERSION}_linux_${arch}"
+            local binary_name="gocron_${APP_VERSION}_linux_${arch}"
 
             docker pull --platform "${platform}" "${IMAGE_NAME}:${APP_VERSION}"
             local container_id
@@ -153,7 +150,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
-          LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          LAST_TAG=$(git describe --tags --abbrev=0 --exclude="${GITHUB_REF_NAME}" HEAD 2>/dev/null || echo "")
           echo "Last tag: ${LAST_TAG:-'None (first release)'}"
 
           BASE_REF="${LAST_TAG:-$(git rev-list --max-parents=0 HEAD)}"
@@ -178,44 +175,28 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          tag_name: ${{ github.ref_name }}
-          name: 'Release ${{ github.ref_name }}'
+          tag_name: ${{ steps.build-vars.outputs.APP_VERSION }}
+          name: 'Release ${{ steps.build-vars.outputs.APP_VERSION }}'
           body: |
-            ##  Changes in This Release
+            ## Changes in This Release
 
             ${{ env.COMMITS }}
 
-            **Full Changelog**: https://github.com/${{ github.repository }}/compare/${{ env.BASE_REF }}...${{ github.ref_name }}
+            **Full Changelog**: https://github.com/${{ github.repository }}/compare/${{ env.BASE_REF }}...${{ steps.build-vars.outputs.APP_VERSION }}
 
             ---
 
             ## Docker Image
 
             ```bash
-            docker pull ${{ env.IMAGE_NAME }}:${{ github.ref_name }}
+            docker pull ${{ env.IMAGE_NAME }}:${{ steps.build-vars.outputs.APP_VERSION }}
             docker pull ${{ env.IMAGE_NAME }}:latest
             ```
 
-            ## Binary Downloads
-
-            Download one of the attached binaries extracted from the release image:
-            - `gocron_<version>_linux_amd64`
-            - `gocron_<version>_linux_arm64`
-
-            Verify with `./gocron_<version>_linux_<arch> --version`.
-
-            **Image digest:**
+            ## Image digest
             ```
-            ${{ env.IMAGE_NAME }}:${{ github.ref_name }}@${{ env.IMAGE_DIGEST }}
+            ${{ env.IMAGE_NAME }}:${{ steps.build-vars.outputs.APP_VERSION }}@${{ env.IMAGE_DIGEST }}
             ```
-
-            ## Build Information
-
-            - **Version**: `${{ steps.build-vars.outputs.APP_VERSION }}`
-            - **Build Time**: `${{ steps.build-vars.outputs.BUILD_TIME }}`
-            - **Repository**: [${{ steps.build-vars.outputs.REPO_URL }}](${{ steps.build-vars.outputs.REPO_URL }})
-            - **Platform**: `${{ env.PLATFORM }}`
-            - **Attestations**: SLSA Provenance, SBOM
           files: |
             dist/gocron_*_linux_amd64
             dist/gocron_*_linux_arm64

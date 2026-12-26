@@ -57,7 +57,7 @@ services:
       - ./config/:/app/config/
 ```
 
-Tagged GitHub releases also include downloadable Linux binaries. Run `./gocron_<version>_linux_<arch> --version` to inspect the embedded version metadata.
+Release tags use Calendar Versioning (`YYYY.MM.N`, e.g. `2026.12.1`). Tagged GitHub releases also include downloadable Linux binaries. Run `./gocron_<version>_linux_<arch> --version` to inspect the embedded version metadata.
 
 ### NixOS
 
