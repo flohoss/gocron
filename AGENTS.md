@@ -32,6 +32,7 @@ Read before making changes. Rule-oriented and self-contained.
   # teardown when done:
   docker compose -f compose.yml -f compose.e2e.yml --profile dev --profile test down
   ```
+  This is the only flow that runs on the host, so the Cypress binary must live in `~/Library/Caches/Cypress/<version>`. `cypress`'s `postinstall` downloads it during a fresh install, but an existing `web/e2e/node_modules` (e.g. from `npm-e2e install` in the container) makes `npm install` a no-op, so run `npm rebuild cypress` after bumping Cypress.
 - **Rebuild & reload:** `docker compose up`
 
 Only commit if format and tests pass.

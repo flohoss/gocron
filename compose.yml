@@ -3,14 +3,14 @@ x-build-args: &build-args
   V_DEBIAN: ${V_DEBIAN:-trixie}
   V_GOLANG: ${V_GOLANG:-1.27.5}
   V_NODE: ${V_NODE:-26}
-  V_AIR: ${V_AIR:-1.67.7}
-  V_SQLC: ${V_SQLC:-1.31.1}
-  V_CYPRESS: ${V_CYPRESS:-16.6.0}
+  V_AIR: ${V_AIR:-1.68.0}
+  V_SQLC: ${V_SQLC:-1.32.0}
+  V_CYPRESS: ${V_CYPRESS:-16.7.0}
 
 x-images:
   go: &go-image golang:${V_GOLANG:-1.27.5}
   node: &node-image node:${V_NODE:-26}
-  cypress: &cypress-image cypress/included:${V_CYPRESS:-16.6.0}
+  cypress: &cypress-image cypress/included:${V_CYPRESS:-16.7.0}
 
 services:
   backend:
