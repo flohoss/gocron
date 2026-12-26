@@ -160,7 +160,7 @@ jobs:
             .commits[]?
             | (.commit.message | split("\n")[0]) as $subject
             | select($subject | test("\\[skip ci\\]"; "i") | not)
-            | select($subject | startswith("Merge pull request") | not)
+            | select(((.parents // []) | length) <= 1)
             | "- \($subject) ([\(.sha[0:7])](https://github.com/${{ github.repository }}/commit/\(.sha))) by @\(.author.login // .commit.author.name)"
           ' > /tmp/commits.txt || exit 1
 
@@ -170,6 +170,44 @@ jobs:
 
           echo "PREVIOUS_TAG=${LAST_TAG}" >> $GITHUB_ENV
           echo "BASE_REF=${BASE_REF}" >> $GITHUB_ENV
+
+          find_new_contributors() {
+            local login name
+            while IFS=$'\t' read -r login name; do
+              [[ -n "${login}" ]] || continue
+
+              if [[ -z "$(gh api "/repos/${{ github.repository }}/commits?author=${login}&sha=${LAST_TAG}&per_page=1" --jq '.[]?.sha' | head -n 1)" ]]; then
+                printf -- '- @%s%s\n' "${login}" "${name:+ (${name})}"
+              fi
+            done < <(
+              gh api "$ENDPOINT" --paginate --jq '
+                .commits[]?
+                | select(((.parents // []) | length) <= 1)
+                | select(.author.login? != null)
+                | select(.author.type? != "Bot")
+                | [(.author.login), (.commit.author.name // "")]
+                | @tsv
+              ' | sort -u
+            )
+          }
+
+          NEW_CONTRIBUTORS=""
+          if [[ -n "${LAST_TAG}" ]]; then
+            NEW_CONTRIBUTORS="$(find_new_contributors)"
+          fi
+
+          NEW_CONTRIBUTORS_SECTION=""
+          if [[ -n "${NEW_CONTRIBUTORS}" ]]; then
+            NEW_CONTRIBUTORS_SECTION="### New Contributors"$'\n\n'"${NEW_CONTRIBUTORS}"$'\n\n'"Thanks to our new contributors for their first contribution to GoCron!"
+          fi
+
+          if [[ -n "${NEW_CONTRIBUTORS_SECTION}" ]]; then
+            echo "NEW_CONTRIBUTORS_SECTION<<EOF" >> $GITHUB_ENV
+            printf '%s\n' "${NEW_CONTRIBUTORS_SECTION}" >> $GITHUB_ENV
+            echo "EOF" >> $GITHUB_ENV
+          else
+            echo "NEW_CONTRIBUTORS_SECTION=" >> $GITHUB_ENV
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -181,6 +219,8 @@ jobs:
             ## Changes in This Release
 
             ${{ env.COMMITS }}
+
+            ${{ env.NEW_CONTRIBUTORS_SECTION }}
 
             **Full Changelog**: https://github.com/${{ github.repository }}/compare/${{ env.BASE_REF }}...${{ steps.build-vars.outputs.APP_VERSION }}
 
