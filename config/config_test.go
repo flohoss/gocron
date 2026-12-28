@@ -1063,14 +1063,31 @@ func TestValidateAndLoadConfig_RejectsBlankParallelJob(t *testing.T) {
 	}
 }
 
-func TestValidateAndLoadConfig_RejectsEmptyParallelBucket(t *testing.T) {
-	v := baseConfig()
-	v.Set("execution.parallel", []map[string]any{
-		{"name": "Backups", "jobs": []string{}},
-	})
+func TestValidateAndLoadConfig_RejectsParallelBucketWithoutJobs(t *testing.T) {
+	cases := []struct {
+		name   string
+		bucket map[string]any
+		want   string
+	}{
+		{"empty list", map[string]any{"name": "Backups", "jobs": []string{}}, "execution.parallel[0].jobs"},
+		{"nil", map[string]any{"name": "Backups", "jobs": nil}, "execution.parallel[0].jobs"},
+		{"empty entry", map[string]any{"name": "Backups", "jobs": []string{""}}, "execution.parallel[0].jobs[0]"},
+		{"whitespace entry", map[string]any{"name": "Backups", "jobs": []string{"   \t\n"}}, "execution.parallel[0].jobs[0]"},
+		{"omitted", map[string]any{"name": "Backups"}, "execution.parallel[0].jobs"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := baseConfig()
+			v.Set("execution.parallel", []map[string]any{tc.bucket})
 
-	if err := loadTestConfig(v); err == nil {
-		t.Fatal("expected empty parallel bucket to be rejected")
+			err := loadTestConfig(v)
+			if err == nil {
+				t.Fatal("expected a validation error, got nil")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected the error to mention %q, got: %v", tc.want, err)
+			}
+		})
 	}
 }
 
