@@ -199,13 +199,13 @@ func disabledAuth(t *testing.T) *Auth {
 }
 
 func TestSessionManager_FollowsReloadedTTL(t *testing.T) {
-	opts := testOptions()
-	auth, err := New(func() Options { return opts })
+	opts := newReloadableOptions(testOptions())
+	auth, err := New(opts.get)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	opts.SessionTTL = 2 * time.Hour
+	opts.set(func(o *Options) { o.SessionTTL = 2 * time.Hour })
 
 	rec := httptest.NewRecorder()
 	if err := auth.sessions.start(rec, "user-subject"); err != nil {

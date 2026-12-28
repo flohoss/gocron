@@ -1,13 +1,61 @@
 package auth
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/labstack/echo/v5"
 )
+
+// switchingTransport routes requests to the active test server. Background
+// provider warm-up goroutines outlive their test, so swapping the package
+// global http.DefaultTransport per test races with their in-flight discovery.
+type switchingTransport struct {
+	mu     sync.RWMutex
+	active http.RoundTripper
+}
+
+var testTransport = &switchingTransport{}
+
+func (t *switchingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.RLock()
+	active := t.active
+	t.mu.RUnlock()
+
+	if active == nil {
+		return nil, errors.New("no test server available")
+	}
+	return active.RoundTrip(req)
+}
+
+func (t *switchingTransport) set(transport http.RoundTripper) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.active = transport
+}
+
+func (t *switchingTransport) clear(transport http.RoundTripper) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	if t.active == transport {
+		t.active = nil
+	}
+}
+
+func TestMain(m *testing.M) {
+	http.DefaultTransport = testTransport
+
+	// A leaked provider warm-up goroutine may still be reading the global
+	// transport when tests finish, so it is left installed until the binary exits.
+	os.Exit(m.Run())
+}
 
 func testOptions() Options {
 	return Options{
@@ -17,6 +65,31 @@ func testOptions() Options {
 		ClientSecret: "test-secret",
 		SessionTTL:   time.Hour,
 	}
+}
+
+// reloadableOptions mimics the production config Store: the background
+// provider warm-up reads the options while a test simulates a config reload.
+type reloadableOptions struct {
+	mu   sync.Mutex
+	opts Options
+}
+
+func newReloadableOptions(opts Options) *reloadableOptions {
+	return &reloadableOptions{opts: opts}
+}
+
+func (r *reloadableOptions) get() Options {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.opts
+}
+
+func (r *reloadableOptions) set(update func(*Options)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	update(&r.opts)
 }
 
 func newTestAuth(t *testing.T) *Auth {

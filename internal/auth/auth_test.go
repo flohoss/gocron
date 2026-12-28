@@ -428,9 +428,9 @@ func TestCallbackURL_DerivesFromRequest(t *testing.T) {
 // Every auth setting is read at request time, so toggling SSO and changing the
 // provider credentials only needs a config reload, not a restart.
 func TestEnabled_FollowsSettings(t *testing.T) {
-	opts := testOptions()
-	opts.Enabled = false
-	auth, err := New(func() Options { return opts })
+	opts := newReloadableOptions(testOptions())
+	opts.set(func(o *Options) { o.Enabled = false })
+	auth, err := New(opts.get)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -438,7 +438,7 @@ func TestEnabled_FollowsSettings(t *testing.T) {
 		t.Fatal("expected auth to be disabled")
 	}
 
-	opts.Enabled = true
+	opts.set(func(o *Options) { o.Enabled = true })
 	if !auth.Enabled() {
 		t.Fatal("expected auth to be enabled after the reload")
 	}
@@ -446,17 +446,17 @@ func TestEnabled_FollowsSettings(t *testing.T) {
 
 func TestHandleCallback_FollowsReloadedClientSecret(t *testing.T) {
 	server := newFakeProvider(t)
-	opts := testOptions()
-	opts.IssuerURL = server.URL
+	opts := newReloadableOptions(testOptions())
+	opts.set(func(o *Options) { o.IssuerURL = server.URL })
 
-	auth, err := New(func() Options { return opts })
+	auth, err := New(opts.get)
 	if err != nil {
 		t.Fatalf("failed to create auth: %v", err)
 	}
 
 	oldCookie := startTestSession(t, auth, "user-subject")
 
-	opts.ClientSecret = "rotated-secret"
+	opts.set(func(o *Options) { o.ClientSecret = "rotated-secret" })
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.AddCookie(oldCookie)
 	if _, err := auth.Authenticate(echoContext(httptest.NewRecorder(), req)); !errors.Is(err, ErrUnauthenticated) {

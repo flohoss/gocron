@@ -83,9 +83,9 @@ func newFakeProvider(t *testing.T) *httptest.Server {
 func installDefaultTransport(t *testing.T, server *httptest.Server) {
 	t.Helper()
 
-	originalTransport := http.DefaultTransport
-	http.DefaultTransport = server.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = originalTransport })
+	transport := server.Client().Transport
+	testTransport.set(transport)
+	t.Cleanup(func() { testTransport.clear(transport) })
 }
 
 func newTestAuthForProvider(t *testing.T, server *httptest.Server) *Auth {
