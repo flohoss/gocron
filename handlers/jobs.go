@@ -10,12 +10,20 @@ import (
 	"github.com/flohoss/gocron/internal/jobs"
 )
 
-type JobService interface {
+type JobLister interface {
 	ListJobs() ([]jobs.JobView, error)
 	ListRuns(name string, limit int64) ([]jobs.RunView, error)
+}
+
+type JobRunner interface {
 	RunAllJobs() (bool, error)
 	StartJob(name string) error
 	ChangeJob(action jobs.Action, name string) error
+}
+
+type JobService interface {
+	JobLister
+	JobRunner
 }
 
 func NewJobHandler(js JobService) *JobHandler {
