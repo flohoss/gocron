@@ -10,7 +10,6 @@ import (
 	"time"
 
 	_ "github.com/glebarez/go-sqlite"
-	"github.com/labstack/echo/v5"
 
 	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/commands"
@@ -153,10 +152,6 @@ type JobService struct {
 	jobCancel  context.CancelFunc
 	jobMu      sync.Mutex
 	jobRunning bool
-}
-
-func (js *JobService) GetHandler() echo.HandlerFunc {
-	return js.Events.GetHandler()
 }
 
 func (js *JobService) IsIdle() bool {
