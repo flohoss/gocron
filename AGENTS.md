@@ -5,7 +5,12 @@ Read before making changes. Rule-oriented and self-contained.
 ## Principles
 
 - **CLEAN code.** Small functions, single responsibility, descriptive names, no dead code, no overengineering.
-- **No comments.** Use descriptive function or service names instead.
+- **DRY, KISS, YAGNI.** Remove duplication when it creates real coupling or drift, keep the simplest design that satisfies today's requirements, and do not build speculative abstractions.
+- **SOLID, applied idiomatically to Go.** Prefer small consumer-owned interfaces, explicit dependencies, cohesive types, and extension through composition. Apply the spirit of SOLID/CUPID without forcing object-oriented patterns onto Go.
+- **Separation of concerns (SOC).** Keep configuration, persistence, scheduling/execution, event streaming, and HTTP transport in distinct layers with narrow boundaries.
+- **Law of Demeter (LoD) and composition over inheritance (COI).** Talk to direct collaborators; avoid reach-through chains, leaked mutable fields, and hidden global side effects.
+- **No dead code or test-only production APIs.** Delete unused files, components, helpers, and exported APIs that only tests call.
+- **No comments** in production code unless they explain a non-obvious constraint or why a workaround must stay. Prefer descriptive function or service names.
 - **Test comments are allowed** when the tested behaviour is not obvious from the test name: a short block above the test explaining what it asserts and why it exists.
 - **No code markers** like `// ... existing code ...` in edits.
 - Go imports: stdlib, then external, then internal (`github.com/flohoss/gocron/...`), each block alphabetical.
