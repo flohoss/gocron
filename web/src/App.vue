@@ -26,7 +26,10 @@ const { data, close } = useEventSource(streamUrl, [], {
 addEventListener('beforeunload', () => {
   close();
 });
-watch(() => data.value, (info) => parseEventInfo(info, () => router.push('/')));
+watch(
+  () => data.value,
+  (info) => parseEventInfo(info, () => router.push('/'))
+);
 </script>
 
 <template>
