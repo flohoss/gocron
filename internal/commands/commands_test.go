@@ -9,7 +9,7 @@ import (
 )
 
 func TestExecuteCommand_ReturnsOutputOnSuccess(t *testing.T) {
-	out, err := ExecuteCommand("printf hello")
+	out, err := ExecuteCommandWithEnv(context.Background(), "printf hello", 0, nil)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -19,7 +19,7 @@ func TestExecuteCommand_ReturnsOutputOnSuccess(t *testing.T) {
 }
 
 func TestExecuteCommand_ReturnsNoOutputWhenCommandSilent(t *testing.T) {
-	out, err := ExecuteCommand("true")
+	out, err := ExecuteCommandWithEnv(context.Background(), "true", 0, nil)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -29,7 +29,7 @@ func TestExecuteCommand_ReturnsNoOutputWhenCommandSilent(t *testing.T) {
 }
 
 func TestExecuteCommand_ReturnsErrorWhenCommandFails(t *testing.T) {
-	out, err := ExecuteCommand("sh -c 'echo fail >&2; exit 1'")
+	out, err := ExecuteCommandWithEnv(context.Background(), "sh -c 'echo fail >&2; exit 1'", 0, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -39,7 +39,7 @@ func TestExecuteCommand_ReturnsErrorWhenCommandFails(t *testing.T) {
 }
 
 func TestExecuteCommandWithContext_RespectsTimeout(t *testing.T) {
-	out, err := ExecuteCommandWithContext(context.Background(), "sleep 5; echo done", 100*time.Millisecond)
+	out, err := ExecuteCommandWithEnv(context.Background(), "sleep 5; echo done", 100*time.Millisecond, nil)
 	if err == nil {
 		t.Fatal("expected timeout error, got nil")
 	}
@@ -50,7 +50,7 @@ func TestExecuteCommandWithContext_RespectsTimeout(t *testing.T) {
 }
 
 func TestExecuteCommandWithContext_CompletesWithinTimeout(t *testing.T) {
-	out, err := ExecuteCommandWithContext(context.Background(), "printf fast", 1*time.Second)
+	out, err := ExecuteCommandWithEnv(context.Background(), "printf fast", 1*time.Second, nil)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -59,8 +59,8 @@ func TestExecuteCommandWithContext_CompletesWithinTimeout(t *testing.T) {
 	}
 }
 
-func TestExecuteCommandWithContext_NoTimeoutBehavesLikeExecuteCommand(t *testing.T) {
-	out, err := ExecuteCommandWithContext(context.Background(), "sh -c 'echo fail >&2; exit 1'", 0)
+func TestExecuteCommandWithContext_NoTimeoutBehavesLikeShellExecution(t *testing.T) {
+	out, err := ExecuteCommandWithEnv(context.Background(), "sh -c 'echo fail >&2; exit 1'", 0, nil)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -75,7 +75,7 @@ func TestExecuteCommandWithContext_ReturnsCanceledOnContextCancel(t *testing.T) 
 	done := make(chan struct{})
 	var err error
 	go func() {
-		_, err = ExecuteCommandWithContext(ctx, "sleep 10", 0)
+		_, err = ExecuteCommandWithEnv(ctx, "sleep 10", 0, nil)
 		close(done)
 	}()
 
@@ -99,7 +99,7 @@ func TestRetryLoop_RetriesFailingCommand(t *testing.T) {
 
 	for attempt := 0; attempt <= retries; attempt++ {
 		attempts++
-		_, err := ExecuteCommandWithContext(context.Background(), cmd, 0)
+		_, err := ExecuteCommandWithEnv(context.Background(), cmd, 0, nil)
 		if err == nil {
 			break
 		}
@@ -121,7 +121,7 @@ func TestRetryLoop_StopsOnFirstSuccess(t *testing.T) {
 
 	for attempt := 0; attempt <= retries; attempt++ {
 		attempts++
-		_, err := ExecuteCommandWithContext(context.Background(), cmd, 0)
+		_, err := ExecuteCommandWithEnv(context.Background(), cmd, 0, nil)
 		if err == nil {
 			break
 		}
@@ -145,7 +145,7 @@ func TestRetryLoop_RetriesUntilSuccess(t *testing.T) {
 
 	for attempt := 0; attempt <= retries; attempt++ {
 		attempts++
-		out, err := ExecuteCommandWithContext(context.Background(), cmd, 0)
+		out, err := ExecuteCommandWithEnv(context.Background(), cmd, 0, nil)
 		lastOut = out
 		lastErr = err
 		if err == nil {

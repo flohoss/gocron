@@ -9,14 +9,6 @@ import (
 	"time"
 )
 
-func ExecuteCommand(cmdString string) (string, error) {
-	return ExecuteCommandWithContext(context.Background(), cmdString, 0)
-}
-
-func ExecuteCommandWithContext(ctx context.Context, cmdString string, timeout time.Duration) (string, error) {
-	return ExecuteCommandWithEnv(ctx, cmdString, timeout, nil)
-}
-
 func ExecuteCommandWithEnv(ctx context.Context, cmdString string, timeout time.Duration, env []string) (string, error) {
 	if timeout > 0 {
 		var cancel context.CancelFunc
