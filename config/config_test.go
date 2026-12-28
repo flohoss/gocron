@@ -1409,6 +1409,19 @@ func TestGetDBName_DefaultsWhenSeparatorOnly(t *testing.T) {
 	}
 }
 
+func TestGetAllCrons_IncludesSelectionDisabledJobs(t *testing.T) {
+	setConfigForTest(t, Config{
+		Jobs: []Job{
+			{Name: "selected-disabled", Slug: "selected-disabled", Cron: "0 1 * * *", Disabled: true},
+		},
+	})
+
+	crons := testStore.AllCrons()
+	if len(crons["0 1 * * *"]) != 1 {
+		t.Fatalf("expected selection-disabled job to remain scheduled, got %#v", crons)
+	}
+}
+
 func TestGetAllCrons_SkipsJobsWithEmptyCronAndNoDefault(t *testing.T) {
 	setConfigForTest(t, Config{
 		Jobs: []Job{

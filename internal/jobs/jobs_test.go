@@ -594,8 +594,90 @@ func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
 	js.activeBatches = 1
 	js.jobMu.Unlock()
 
-	if _, err := js.ExecuteJobs(nil); !errors.Is(err, ErrRunActive) {
+	jobs := []config.Job{{Name: "busy job", Slug: "busy-job", Commands: []string{"echo busy"}}}
+	if _, err := js.ExecuteJobs(jobs); !errors.Is(err, ErrRunActive) {
 		t.Fatalf("expected ErrRunActive when a run is active, got %v", err)
+	}
+}
+
+// Scheduled execution receives its job batch from the cron scheduler, so the
+// manual-selection disabled state must not filter it out.
+func TestExecuteJobs_RunsSelectionDisabledJobs(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfig(t, config.HealthCheck{})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	succeeded, err := js.ExecuteJobs([]config.Job{{
+		Name:     "Cron Disabled Selection",
+		Slug:     "cron-disabled-selection",
+		Disabled: true,
+		Commands: []string{"echo cron"},
+	}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected the scheduled job to run")
+	}
+
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "cron-disabled-selection", Limit: 1})
+	if err != nil {
+		t.Fatalf("GetRuns: %v", err)
+	}
+	if len(runs) != 1 || runs[0].StatusID != Finished.Int64() {
+		t.Fatalf("expected one finished run for the selection-disabled job, got %+v", runs)
+	}
+}
+
+func TestRunAllJobs_SkipsSelectionDisabledJobs(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{
+		{Name: "Jobs", Jobs: []string{"selected-job", "unselected-job"}},
+	})
+	for _, name := range []string{"Config Load Job", "unselected-job"} {
+		if err := cfg.SetJobStates([]config.JobState{{Name: name, Disabled: true}}); err != nil {
+			t.Fatalf("SetJobStates(%q): %v", name, err)
+		}
+	}
+
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+	if _, err := js.RunAllJobs(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	for _, tc := range []struct {
+		slug string
+		want int
+	}{
+		{slug: "selected-job", want: 1},
+		{slug: "config-load-job", want: 0},
+		{slug: "unselected-job", want: 0},
+	} {
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: tc.slug, Limit: 1})
+		if err != nil {
+			t.Fatalf("GetRuns(%s): %v", tc.slug, err)
+		}
+		if len(runs) != tc.want {
+			t.Fatalf("expected %d runs for %s, got %+v", tc.want, tc.slug, runs)
+		}
 	}
 }
 

@@ -222,16 +222,9 @@ func (js *JobService) deleteOrphanedRuns() {
 }
 
 func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
-	if len(jobs) == 0 {
-		jobs = js.cfg.Jobs()
-	}
-
 	parallelJobs := make([]*config.Job, 0, len(jobs))
 	sequentialJobs := make([]*config.Job, 0, len(jobs))
 	for i := range jobs {
-		if jobs[i].Disabled {
-			continue
-		}
 		if js.cfg.IsParallelJob(&jobs[i]) {
 			parallelJobs = append(parallelJobs, &jobs[i])
 		} else {
@@ -311,7 +304,15 @@ func (js *JobService) ChangeJobs(states []config.JobState) error {
 }
 
 func (js *JobService) RunAllJobs() (bool, error) {
-	return js.ExecuteJobs(nil)
+	jobs := js.cfg.Jobs()
+	selected := make([]config.Job, 0, len(jobs))
+	for _, job := range jobs {
+		if job.Disabled {
+			continue
+		}
+		selected = append(selected, job)
+	}
+	return js.ExecuteJobs(selected)
 }
 
 func (js *JobService) ExecuteJob(job *config.Job) bool {
