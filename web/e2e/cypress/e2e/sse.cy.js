@@ -11,6 +11,19 @@ describe('Server-sent events', () => {
     cy.contains('code', 'Job finished', { timeout: 15000 }).should('exist');
   });
 
+  it('should keep the running indicator until every command finishes', () => {
+    // A multi-command run must keep status Running in every mid-run event; a
+    // premature Finished status hid the spinner after the first command.
+    cy.visit('/');
+
+    cy.contains('[data-test-id="job-link"]', 'E2E Running State').click();
+    cy.get('[data-test-id="run-button"]').should('not.be.disabled').click();
+    cy.get('[data-test-id="back-button"]').click();
+
+    cy.contains('[data-test-id="job-link"]', 'E2E Running State').find('.loading').should('exist');
+    cy.contains('[data-test-id="job-link"]', 'E2E Running State').find('.step-success', { timeout: 15000 }).should('exist');
+  });
+
   it('should emit events while the job is still running', () => {
     // Each log line is published on its own event, so early output must appear
     // before the run has finished rather than all at once at the end.

@@ -49,6 +49,14 @@ job_defaults:
     - echo "Backup finished!"
 
 jobs:
+  - name: 'E2E Running State'
+    disable_cron: true
+    timeout: '10s'
+    commands:
+      - echo "first command"
+      - sleep 2
+      - echo "second command"
+
   - name: 'E2E Retry Test'
     disable_cron: true
     retries: 2

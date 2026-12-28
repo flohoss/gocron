@@ -348,11 +348,12 @@ func (js *JobService) runJob(job *config.Job) bool {
 			if !job.DisableFailFast {
 				break
 			}
-		} else if succeeded {
-			run.StatusID = Finished.Int64()
 		}
 	}
 
+	if succeeded {
+		run.StatusID = Finished.Int64()
+	}
 	js.endRun(ctx, run)
 	return succeeded
 }
@@ -441,12 +442,12 @@ func (js *JobService) startRun(ctx context.Context, jobName string, jobSlug stri
 	if err != nil {
 		return nil, err
 	}
-	js.Events.SendJobEvent(false, js.getLatestRun(ctx, &run), nil)
+	js.Events.SendJobEvent(false, js.runView(ctx, &run), nil)
 	return &run, nil
 }
 
 func (js *JobService) endRun(ctx context.Context, run *sqlc.Run) {
-	_, err := js.Queries.UpdateRun(ctx, sqlc.UpdateRunParams{
+	updated, err := js.Queries.UpdateRun(ctx, sqlc.UpdateRunParams{
 		StatusID: run.StatusID,
 		EndTime:  sql.NullInt64{Int64: time.Now().UnixMilli(), Valid: true},
 		ID:       run.ID,
@@ -455,7 +456,7 @@ func (js *JobService) endRun(ctx context.Context, run *sqlc.Run) {
 		slog.Error(err.Error())
 		return
 	}
-	js.Events.SendJobEvent(js.CanStartRun(), js.getLatestRun(ctx, run), nil)
+	js.Events.SendJobEvent(js.CanStartRun(), js.runView(ctx, &updated), nil)
 }
 
 func (js *JobService) writeLog(ctx context.Context, run *sqlc.Run, severity Severity, message string) {
@@ -469,26 +470,16 @@ func (js *JobService) writeLog(ctx context.Context, run *sqlc.Run, severity Seve
 		slog.Error(err.Error())
 		return
 	}
-	js.Events.SendJobEvent(false, js.getLatestRun(ctx, run), nil)
+	js.Events.SendJobEvent(false, js.runView(ctx, run), nil)
 }
 
-func (js *JobService) getLatestRun(ctx context.Context, run *sqlc.Run) *RunView {
-	runs, err := js.Queries.GetRuns(ctx, sqlc.GetRunsParams{JobSlug: run.JobSlug, Limit: 1})
-	if err != nil {
-		slog.Error(err.Error())
-		return nil
-	}
-	if len(runs) == 0 {
-		slog.Warn("No new run found")
-		return nil
-	}
-	r := runs[0]
-	logs, err := js.Queries.ListLogsByRunIDs(context.Background(), []int64{r.ID})
+func (js *JobService) runView(ctx context.Context, run *sqlc.Run) *RunView {
+	logs, err := js.Queries.ListLogsByRunIDs(ctx, []int64{run.ID})
 	if err != nil {
 		slog.Error(err.Error())
 		return nil
 	}
 
-	view := newRunView(r, logs)
+	view := newRunView(*run, logs)
 	return &view
 }

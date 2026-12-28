@@ -206,6 +206,65 @@ func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
 	}
 }
 
+// The frontend relies on status_id in mid-run SSE events to show the running
+// spinner. A run must not report Finished until every command has run.
+func TestExecuteJob_StaysRunningInEventsUntilAllCommandsFinish(t *testing.T) {
+	queries, cfg := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	statusEvents, stopSubscribe := events.SubscribeStatus(js.Events)
+	defer stopSubscribe()
+
+	job := &config.Job{
+		Name:     "multi command",
+		Slug:     "multi-command",
+		Commands: []string{"echo one", "echo two"},
+	}
+	if !js.ExecuteJob(job) {
+		t.Fatal("expected the run to succeed")
+	}
+
+	var statuses []int64
+	for {
+		var payload struct {
+			Run *RunView `json:"run"`
+		}
+		select {
+		case raw := <-statusEvents:
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				t.Fatalf("failed to parse event: %v", err)
+			}
+			if payload.Run != nil {
+				statuses = append(statuses, payload.Run.StatusID)
+			}
+		default:
+			goto collected
+		}
+	}
+
+collected:
+	if len(statuses) < 2 {
+		t.Fatalf("expected status events with run payloads, got %v", statuses)
+	}
+	for i, status := range statuses[:len(statuses)-1] {
+		if status == Finished.Int64() {
+			t.Fatalf("event %d reported Finished before the run ended: %v", i, statuses)
+		}
+	}
+	if statuses[len(statuses)-1] != Finished.Int64() {
+		t.Fatalf("expected the final event to report Finished, got %v", statuses)
+	}
+}
+
 func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
