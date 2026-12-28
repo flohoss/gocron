@@ -135,21 +135,18 @@ func (jh *JobHandler) changeJobOperation() huma.Operation {
 		Method:      http.MethodPut,
 		Path:        "/api/jobs",
 		Summary:     "Change job",
-		Description: "Change job or bucket selection.",
+		Description: "Change single job.",
 		Tags:        []string{"Jobs"},
 	}
 }
 
 func (jh *JobHandler) changeJobHandler(ctx context.Context, input *struct {
-	Name   string      `query:"name" maxLength:"255" doc:"job or bucket name"`
-	Action jobs.Action `query:"action" enum:"toggle,toggle_bucket,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
+	Name   string      `query:"name" maxLength:"255" doc:"job name"`
+	Action jobs.Action `query:"action" enum:"toggle,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
 }) (*struct{}, error) {
 	if err := jh.jobs.ChangeJob(input.Action, input.Name); err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
-		}
-		if errors.Is(err, jobs.ErrBucketNotFound) {
-			return nil, huma.Error404NotFound("Bucket not found")
 		}
 		return nil, huma.Error500InternalServerError("Could not change job")
 	}

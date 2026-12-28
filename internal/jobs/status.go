@@ -17,7 +17,6 @@ type Action string
 
 const (
 	Toggle             Action = "toggle"
-	ToggleBucket       Action = "toggle_bucket"
 	EnableAll          Action = "enable_all"
 	DisableAll         Action = "disable_all"
 	EnableScheduled    Action = "enable_scheduled"

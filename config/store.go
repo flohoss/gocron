@@ -316,30 +316,3 @@ func (s *Store) ToggleDisabledJob(name string) error {
 	s.cfg.Jobs[idx].Disabled = !s.cfg.Jobs[idx].Disabled
 	return nil
 }
-
-func (s *Store) ToggleDisabledBucket(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	bucketIdx := slices.IndexFunc(s.cfg.Execution.Parallel, func(bucket ParallelBucket) bool {
-		return strings.EqualFold(bucket.Name, name)
-	})
-	if bucketIdx == -1 {
-		return fmt.Errorf("bucket %q not found", name)
-	}
-	bucket := s.cfg.Execution.Parallel[bucketIdx]
-
-	allEnabled := !slices.ContainsFunc(s.cfg.Jobs, func(job Job) bool {
-		return slices.Contains(bucket.Jobs, job.Slug) && job.Disabled
-	})
-
-	for _, slug := range bucket.Jobs {
-		idx := slices.IndexFunc(s.cfg.Jobs, func(job Job) bool {
-			return job.Slug == slug
-		})
-		if idx != -1 {
-			s.cfg.Jobs[idx].Disabled = allEnabled
-		}
-	}
-	return nil
-}

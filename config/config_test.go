@@ -126,48 +126,6 @@ func TestToggleDisabledJob(t *testing.T) {
 	}
 }
 
-func TestToggleDisabledBucket(t *testing.T) {
-	setConfigForTest(t, Config{
-		Jobs: []Job{
-			{Name: "job-a", Slug: "job-a", Disabled: false},
-			{Name: "job-b", Slug: "job-b", Disabled: false},
-			{Name: "other", Slug: "other", Disabled: false},
-		},
-		Execution: ExecutionSettings{Parallel: []ParallelBucket{
-			{Name: "Backups", Jobs: []string{"job-a", "job-b"}},
-		}},
-	})
-
-	if err := testStore.ToggleDisabledBucket("backups"); err != nil {
-		t.Fatalf("unexpected error toggling bucket: %v", err)
-	}
-	jobs := testStore.Jobs()
-	if !jobs[0].Disabled || !jobs[1].Disabled || jobs[2].Disabled {
-		t.Fatalf("expected only bucket jobs to be disabled, got: %#v", jobs)
-	}
-
-	if err := testStore.ToggleDisabledBucket("Backups"); err != nil {
-		t.Fatalf("unexpected error toggling bucket again: %v", err)
-	}
-	jobs = testStore.Jobs()
-	if jobs[0].Disabled || jobs[1].Disabled || jobs[2].Disabled {
-		t.Fatalf("expected bucket jobs to be re-enabled, got: %#v", jobs)
-	}
-
-	// A partially enabled bucket becomes fully enabled on toggle.
-	testStore.cfg.Jobs[0].Disabled = true
-	if err := testStore.ToggleDisabledBucket("Backups"); err != nil {
-		t.Fatalf("unexpected error toggling partial bucket: %v", err)
-	}
-	if testStore.Jobs()[0].Disabled || testStore.Jobs()[1].Disabled {
-		t.Fatal("expected a partially disabled bucket to be fully enabled")
-	}
-
-	if err := testStore.ToggleDisabledBucket("missing"); err == nil {
-		t.Fatal("expected error toggling missing bucket")
-	}
-}
-
 func TestGetEnvsForJob_MergesDefaultsAndOverrides(t *testing.T) {
 	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{

@@ -21,9 +21,8 @@ import (
 )
 
 var (
-	ErrRunActive      = errors.New("a run is already active")
-	ErrJobNotFound    = errors.New("job not found")
-	ErrBucketNotFound = errors.New("bucket not found")
+	ErrRunActive   = errors.New("a run is already active")
+	ErrJobNotFound = errors.New("job not found")
 )
 
 func formatTime(startTime int64) string {
@@ -317,10 +316,6 @@ func (js *JobService) ChangeJob(action Action, name string) error {
 	case Toggle:
 		if err := js.cfg.ToggleDisabledJob(name); err != nil {
 			return ErrJobNotFound
-		}
-	case ToggleBucket:
-		if err := js.cfg.ToggleDisabledBucket(name); err != nil {
-			return ErrBucketNotFound
 		}
 	}
 	return nil
