@@ -3,6 +3,7 @@ import { watch } from 'vue';
 import { useJobs } from '../stores/useJobs';
 import CommandWindow from '../components/utils/CommandWindow.vue';
 import { GetColor, Severity } from '../severity';
+import { Status } from '../status';
 
 const { jobs, loading, currentJob, fetchJob } = useJobs();
 
@@ -44,9 +45,9 @@ watch(
       </template>
       <pre
         v-if="run.end_time !== '' && run.duration !== ''"
-        :class="GetColor(run.status_id === 4 ? Severity.Error : Severity.Debug)"
+        :class="GetColor(run.status_id === Status.Canceled ? Severity.Error : Severity.Debug)"
         class="mb-2 last:mb-0"
-      ><code>{{ run.end_time }}: {{ run.status_id === 4 ? 'Job canceled' : 'Job finished' }} (took {{ run.duration }})</code></pre>
+      ><code>{{ run.end_time }}: {{ run.status_id === Status.Canceled ? 'Job canceled' : 'Job finished' }} (took {{ run.duration }})</code></pre>
     </template>
   </CommandWindow>
 </template>

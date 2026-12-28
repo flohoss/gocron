@@ -1,17 +1,9 @@
 <script setup lang="ts">
 import type { RunView } from '../client/types.gen';
+import { Status } from '../status';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 
 const { run } = defineProps<{ run: RunView }>();
-
-const Status = {
-  Running: 1,
-  Stopped: 2,
-  Finished: 3,
-  Canceled: 4,
-} as const;
-
-type Status = (typeof Status)[keyof typeof Status];
 
 function getStepColor(status: number): string {
   switch (status) {
