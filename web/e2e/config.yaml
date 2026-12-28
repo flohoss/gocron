@@ -38,6 +38,13 @@ server:
   address: '0.0.0.0'
   port: 8156
 
+execution:
+  parallel:
+    - name: 'E2E Parallel Bucket'
+      jobs:
+        - 'E2E Parallel One'
+        - 'E2E Parallel Two'
+
 job_defaults:
   cron: '0 3 * * 0'
   envs:
@@ -49,6 +56,22 @@ job_defaults:
     - echo "Backup finished!"
 
 jobs:
+  - name: 'E2E Parallel One'
+    disable_cron: true
+    timeout: '5s'
+    commands:
+      - rm -f /tmp/e2e_parallel_marker
+      - while [ ! -f /tmp/e2e_parallel_marker ]; do sleep 0.05; done
+      - echo "parallel one ran concurrently"
+
+  - name: 'E2E Parallel Two'
+    disable_cron: true
+    timeout: '5s'
+    commands:
+      - sleep 0.5
+      - touch /tmp/e2e_parallel_marker
+      - echo "parallel two ran concurrently"
+
   - name: 'E2E Running State'
     disable_cron: true
     timeout: '10s'

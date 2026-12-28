@@ -10,6 +10,11 @@ export type EventInfo = {
   jobs?: JobView[];
 };
 
+export type JobBucket = {
+  name: string;
+  jobs: string[];
+};
+
 export const useJobs = createGlobalState(() => {
   const route = useRoute();
 
@@ -38,6 +43,23 @@ export const useJobs = createGlobalState(() => {
   });
   const filteredJobs = computed(() => {
     return new Map([...jobs.value].filter((job) => job[1].name.toLowerCase().includes(search.value.toLowerCase())));
+  });
+  const buckets = computed<JobBucket[]>(() => {
+    const grouped = new Map<string, string[]>();
+    for (const job of jobs.value.values()) {
+      if (!job.bucket) continue;
+      const names = grouped.get(job.bucket);
+      if (names) {
+        names.push(job.name);
+      } else {
+        grouped.set(job.bucket, [job.name]);
+      }
+    }
+    return [...grouped.entries()].map(([name, jobNames]) => ({ name, jobs: jobNames }));
+  });
+  const filteredBuckets = computed(() => {
+    const query = search.value.toLowerCase();
+    return buckets.value.filter((bucket) => bucket.name.toLowerCase().includes(query) || bucket.jobs.some((name) => name.toLowerCase().includes(query)));
   });
 
   function setJobs(newJobs: JobView[]) {
@@ -141,6 +163,8 @@ export const useJobs = createGlobalState(() => {
     jobs,
     search,
     filteredJobs,
+    buckets,
+    filteredBuckets,
     loading,
     loadJobs,
     disabled,
