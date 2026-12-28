@@ -3,7 +3,6 @@ import { createGlobalState } from '@vueuse/core';
 import type { JobView, RunView } from '../client/types.gen';
 import { getJobs, getRuns } from '../client/sdk.gen';
 import { useRoute } from 'vue-router';
-import router from '../router';
 
 export type EventInfo = {
   idle: boolean;
@@ -50,7 +49,7 @@ export const useJobs = createGlobalState(() => {
     }, []);
   }
 
-  function parseEventInfo(info: string | null): void {
+  function parseEventInfo(info: string | null, onJobs?: () => void): void {
     if (!info) return;
 
     const parsed: EventInfo = JSON.parse(info);
@@ -58,7 +57,7 @@ export const useJobs = createGlobalState(() => {
 
     if (parsed.jobs) {
       setJobs(parsed.jobs);
-      router.push('/');
+      onJobs?.();
     }
 
     if (!parsed.run) return;

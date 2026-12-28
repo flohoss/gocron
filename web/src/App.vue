@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RouterView, useRoute } from 'vue-router';
+import { RouterView, useRoute, useRouter } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
 import { useJobs } from './stores/useJobs';
 import { useAuth } from './stores/useAuth';
@@ -7,6 +7,7 @@ import { useEventSource } from '@vueuse/core';
 import { computed, onMounted, watch } from 'vue';
 
 const route = useRoute();
+const router = useRouter();
 const { parseEventInfo, fetchJobs } = useJobs();
 const { fetchCurrentUser, canUseApp } = useAuth();
 
@@ -25,7 +26,7 @@ const { data, close } = useEventSource(streamUrl, [], {
 addEventListener('beforeunload', () => {
   close();
 });
-watch(() => data.value, parseEventInfo);
+watch(() => data.value, (info) => parseEventInfo(info, () => router.push('/')));
 </script>
 
 <template>
