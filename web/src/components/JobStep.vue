@@ -58,6 +58,13 @@ const duration = computed(() => {
   }
 });
 
+const startedAt = computed(() =>
+  new Date(run.start_time_unix).toLocaleString(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+  })
+);
+
 onMounted(() => {
   if (jobIsRunning.value) {
     const now = Date.now();
@@ -78,7 +85,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <li class="step" :class="getStepColor(run.status_id)">
+  <li class="step" :class="getStepColor(run.status_id)" :title="startedAt">
     <span class="step-icon">
       <span v-if="run.status_id === Status.Running" class="loading loading-spinner"></span>
       <span v-else :class="[getStepIconClass(run.status_id), 'size-6']"></span>
