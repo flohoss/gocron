@@ -1,6 +1,5 @@
 <template>
   <div class="flex items-center justify-between rounded-lg p-4 w-full">
-    <!-- Left: Text Skeleton -->
     <div class="flex flex-col gap-2">
       <div class="skeleton h-4 w-30"></div>
       <div class="skeleton h-3 w-20"></div>
