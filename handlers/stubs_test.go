@@ -1,19 +1,10 @@
 package handlers
 
 import (
-	"net/http"
-
 	"github.com/flohoss/gocron/internal/jobs"
-	"github.com/labstack/echo/v5"
 )
 
 type stubJobService struct{}
-
-func (s *stubJobService) GetHandler() echo.HandlerFunc {
-	return func(c *echo.Context) error {
-		return c.NoContent(http.StatusOK)
-	}
-}
 
 func (s *stubJobService) ListJobs() ([]jobs.JobView, error) { return nil, nil }
 

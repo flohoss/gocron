@@ -28,7 +28,7 @@ func healthHandler(c *echo.Context) error {
 	return c.String(http.StatusOK, ".")
 }
 
-func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) *echo.Echo {
+func NewRouter(cfg *config.Store, authService *auth.Auth, eventsHandler echo.HandlerFunc, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) *echo.Echo {
 	e := echo.NewWithConfig(echo.Config{
 		Logger:          slog.Default(),
 		IPExtractor:     dynamicExtractor(cfg, buildIPExtractor),
@@ -51,7 +51,7 @@ func NewRouter(cfg *config.Store, authService *auth.Auth, jh *JobHandler, ch *Co
 	}))
 
 	e.Renderer = initTemplates()
-	registerRoutes(e, authService, jh, ch, ah)
+	registerRoutes(e, authService, eventsHandler, jh, ch, ah)
 
 	return e
 }
@@ -192,7 +192,7 @@ func (d *dynamicRateLimiter) AllowContext(c *echo.Context, identifier string) (b
 	return d.current().AllowContext(c, identifier)
 }
 
-func registerRoutes(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {
+func registerRoutes(e *echo.Echo, authService *auth.Auth, eventsHandler echo.HandlerFunc, jh *JobHandler, ch *CommandHandler, ah *AuthHandler) {
 	e.GET("/health", healthHandler)
 	e.HEAD("/health", healthHandler)
 
@@ -215,7 +215,7 @@ func registerRoutes(e *echo.Echo, authService *auth.Auth, jh *JobHandler, ch *Co
 	protected := huma.NewGroup(api)
 	protected.UseMiddleware(requireSession(api, authService))
 
-	e.GET("/api/events", authService.Middleware()(jh.JobService.GetHandler()))
+	e.GET("/api/events", authService.Middleware()(eventsHandler))
 	huma.Register(protected, ch.executeCommandOperation(), ch.executeCommandHandler)
 	huma.Register(protected, jh.listJobsOperation(), jh.listJobsHandler)
 	huma.Register(protected, jh.listRunsOperation(), jh.listRunsHandler)

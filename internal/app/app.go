@@ -62,7 +62,7 @@ func Run(ctx context.Context, configFile string) error {
 	cs := jobs.NewCommandService(cfg, jobService.Events)
 	ch := handlers.NewCommandHandler(cs)
 	ah := handlers.NewAuthHandler(authService)
-	e := handlers.NewRouter(cfg, authService, jh, ch, ah)
+	e := handlers.NewRouter(cfg, authService, ev.GetHandler(), jh, ch, ah)
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

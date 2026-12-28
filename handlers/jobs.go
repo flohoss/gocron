@@ -6,13 +6,11 @@ import (
 	"net/http"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/labstack/echo/v5"
 
 	"github.com/flohoss/gocron/internal/jobs"
 )
 
 type JobService interface {
-	GetHandler() echo.HandlerFunc
 	ListJobs() ([]jobs.JobView, error)
 	ListRuns(name string, limit int64) ([]jobs.RunView, error)
 	RunAllJobs() (bool, error)

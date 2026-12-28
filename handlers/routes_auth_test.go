@@ -48,7 +48,7 @@ func setupRouter(t *testing.T, opts auth.Options) (*echo.Echo, *auth.Auth) {
 	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
 	ah := NewAuthHandler(authService)
 
-	return NewRouter(cfg, authService, jh, ch, ah), authService
+	return NewRouter(cfg, authService, func(c *echo.Context) error { return c.NoContent(http.StatusOK) }, jh, ch, ah), authService
 }
 
 func setupRouterWithAuth(t *testing.T) (*echo.Echo, *auth.Auth) {
