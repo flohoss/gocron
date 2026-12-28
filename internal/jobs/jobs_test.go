@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -191,7 +192,7 @@ func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("failed to create run: %v", err)
 	}
-	js.jobRunning = true
+	js.activeBatches = 1
 
 	if !js.ExecuteJob(&config.Job{Name: "manual", Slug: "manual", Commands: []string{"echo hi"}}) {
 		t.Fatal("expected a manual run to execute even while another run is active")
@@ -292,6 +293,202 @@ func TestExecuteJob_SkipsEndPingOnFailure(t *testing.T) {
 	}
 }
 
+func TestExecuteJobs_ParallelRunsListedJobsConcurrently(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{{Name: "Waiters", Jobs: []string{"waiter", "creator"}}})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	marker := filepath.Join(t.TempDir(), "started")
+	timeout := 3 * time.Second
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "waiter",
+			Slug:     "waiter",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", marker)},
+		},
+		{
+			Name:     "creator",
+			Slug:     "creator",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("touch %q", marker)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected both jobs to succeed when running in parallel")
+	}
+}
+
+func TestExecuteJobs_UnlistedJobsStillRunSequentially(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	start := time.Now()
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "unlisted one",
+			Slug:     "unlisted-one",
+			Commands: []string{"sleep 0.3"},
+		},
+		{
+			Name:     "unlisted two",
+			Slug:     "unlisted-two",
+			Commands: []string{"sleep 0.3"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected unlisted jobs to succeed")
+	}
+	if elapsed := time.Since(start); elapsed < 500*time.Millisecond {
+		t.Fatalf("expected unlisted jobs to run sequentially (>= 600ms), finished in %s", elapsed)
+	}
+}
+
+func TestExecuteJobs_ParallelKeepsJobEnvironmentsIsolated(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{{Name: "Env", Jobs: []string{"parallel-env-a", "parallel-env-b"}}})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	t.Setenv("SHARED_PARALLEL_VAR", "process")
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "parallel env a",
+			Slug:     "parallel-env-a",
+			Envs:     []config.Env{{Key: "SHARED_PARALLEL_VAR", Value: "a"}},
+			Commands: []string{`test "$SHARED_PARALLEL_VAR" = a && echo env-a`},
+		},
+		{
+			Name:     "parallel env b",
+			Slug:     "parallel-env-b",
+			Envs:     []config.Env{{Key: "SHARED_PARALLEL_VAR", Value: "b"}},
+			Commands: []string{`test "$SHARED_PARALLEL_VAR" = b && echo env-b`},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected each parallel job to see its own environment")
+	}
+	if got := os.Getenv("SHARED_PARALLEL_VAR"); got != "process" {
+		t.Fatalf("process env changed: got %q want %q", got, "process")
+	}
+
+	for _, tc := range []struct{ slug, output string }{
+		{"parallel-env-a", "env-a"},
+		{"parallel-env-b", "env-b"},
+	} {
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: tc.slug, Limit: 1})
+		if err != nil {
+			t.Fatalf("GetRuns(%s): %v", tc.slug, err)
+		}
+		if len(runs) != 1 || runs[0].StatusID != Finished.Int64() {
+			t.Fatalf("expected one finished run for %s, got %+v", tc.slug, runs)
+		}
+		logs, err := queries.ListLogsByRunIDs(context.Background(), []int64{runs[0].ID})
+		if err != nil {
+			t.Fatalf("ListLogsByRunIDs(%s): %v", tc.slug, err)
+		}
+		found := false
+		for _, log := range logs {
+			if strings.Contains(log.Message, tc.output) {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected run for %s to log %q, got %+v", tc.slug, tc.output, logs)
+		}
+	}
+}
+
+func TestExecuteJobs_ParallelBucketsAreIndependent(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(
+		t,
+		config.HealthCheck{},
+		[]config.ParallelBucket{
+			{Name: "A", Jobs: []string{"bucket-a-one", "bucket-a-two"}},
+			{Name: "B", Jobs: []string{"bucket-b-one", "bucket-b-two"}},
+		},
+	)
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	started := filepath.Join(t.TempDir(), "started")
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := js.ExecuteJobs([]config.Job{
+			{Name: "bucket a one", Slug: "bucket-a-one", Commands: []string{fmt.Sprintf("touch %q; sleep 0.5", started)}},
+			{Name: "bucket a two", Slug: "bucket-a-two", Commands: []string{"echo bucket-a-two"}},
+		})
+		firstDone <- err
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("first bucket did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if _, err := js.ExecuteJobs([]config.Job{
+		{Name: "bucket b one", Slug: "bucket-b-one", Commands: []string{"echo bucket-b-one"}},
+		{Name: "bucket b two", Slug: "bucket-b-two", Commands: []string{"echo bucket-b-two"}},
+	}); err != nil {
+		t.Fatalf("expected a separate bucket to run independently, got %v", err)
+	}
+
+	if err := <-firstDone; err != nil {
+		t.Fatalf("unexpected error from first bucket: %v", err)
+	}
+}
+
 func TestExecuteJobs_SendsBusyStateForWholeBatch(t *testing.T) {
 	queries, cfg := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -384,22 +581,21 @@ func TestExecuteJobs_SendsEndPingOnSuccess(t *testing.T) {
 }
 
 func TestExecuteJobs_SkipsWhenNotIdle(t *testing.T) {
-	cfg := config.NewStore("")
-	js := &JobService{cfg: cfg,
+	queries, _ := setupTestDB(t)
+	cfg := loadJobsConfig(t, config.HealthCheck{})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
 		jobCtx:    context.Background(),
 		jobCancel: func() {},
 	}
 
 	js.jobMu.Lock()
-	js.jobRunning = true
+	js.activeBatches = 1
 	js.jobMu.Unlock()
 
-	called := false
 	if _, err := js.ExecuteJobs(nil); !errors.Is(err, ErrRunActive) {
 		t.Fatalf("expected ErrRunActive when a run is active, got %v", err)
-	}
-	if called {
-		t.Fatal("expected ExecuteJobs to skip when job is already running")
 	}
 }
 
@@ -478,6 +674,42 @@ func newHealthcheckRecorder(t *testing.T) (config.HealthCheck, func() []string) 
 
 func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) *config.Store {
 	t.Helper()
+	return loadJobsConfigWithParallel(t, healthcheck)
+}
+
+func loadJobsConfigWithParallel(t *testing.T, healthcheck config.HealthCheck, parallelBuckets ...[]config.ParallelBucket) *config.Store {
+	t.Helper()
+
+	flatBuckets := make([]config.ParallelBucket, 0, len(parallelBuckets))
+	for _, bucket := range parallelBuckets {
+		flatBuckets = append(flatBuckets, bucket...)
+	}
+
+	jobs := []map[string]any{{
+		"name":     "Config Load Job",
+		"commands": []string{"echo hello"},
+	}}
+	seen := map[string]struct{}{}
+	for _, bucket := range flatBuckets {
+		for _, name := range bucket.Jobs {
+			if _, exists := seen[name]; exists {
+				continue
+			}
+			seen[name] = struct{}{}
+			jobs = append(jobs, map[string]any{
+				"name":     name,
+				"commands": []string{"echo hello"},
+			})
+		}
+	}
+
+	buckets := make([]map[string]any, 0, len(flatBuckets))
+	for _, bucket := range flatBuckets {
+		buckets = append(buckets, map[string]any{
+			"name": bucket.Name,
+			"jobs": bucket.Jobs,
+		})
+	}
 
 	v := viper.New()
 	v.Set("log_level", "info")
@@ -487,10 +719,8 @@ func loadJobsConfig(t *testing.T, healthcheck config.HealthCheck) *config.Store 
 	v.Set("server.port", 8156)
 	v.Set("terminal.allow_all_commands", true)
 	v.Set("healthcheck", healthcheck)
-	v.Set("jobs", []map[string]any{{
-		"name":     "Config Load Job",
-		"commands": []string{"echo hello"},
-	}})
+	v.Set("execution.parallel", buckets)
+	v.Set("jobs", jobs)
 
 	cfg := config.NewStore("")
 	if err := cfg.Load(v); err != nil {
@@ -637,6 +867,52 @@ func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
 	}
 	if got := os.Getenv("GOCRON_TEST_ENV"); got != "process" {
 		t.Fatalf("process env changed: got %q want %q", got, "process")
+	}
+}
+
+// Parallel buckets rely on job envs living only in the child process, so a
+// variable defined by one job must stay invisible to the next job in the batch.
+func TestExecuteJobs_JobEnvDoesNotLeakIntoNextJob(t *testing.T) {
+	queries, cfg := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "leaks env",
+			Slug:     "leaks-env",
+			Envs:     []config.Env{{Key: "LEAK_TEST_ENV", Value: "from-first"}},
+			Commands: []string{`test "$LEAK_TEST_ENV" = from-first`},
+		},
+		{
+			Name:     "sees no env",
+			Slug:     "sees-no-env",
+			Commands: []string{`test -z "${LEAK_TEST_ENV:-}"`},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected the job env to apply to the first job only")
+	}
+
+	for _, slug := range []string{"leaks-env", "sees-no-env"} {
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: slug, Limit: 1})
+		if err != nil {
+			t.Fatalf("GetRuns(%s): %v", slug, err)
+		}
+		if len(runs) != 1 || runs[0].StatusID != Finished.Int64() {
+			t.Fatalf("expected one finished run for %s, got %+v", slug, runs)
+		}
 	}
 }
 

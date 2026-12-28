@@ -126,6 +126,48 @@ func TestToggleDisabledJob(t *testing.T) {
 	}
 }
 
+func TestToggleDisabledBucket(t *testing.T) {
+	setConfigForTest(t, Config{
+		Jobs: []Job{
+			{Name: "job-a", Slug: "job-a", Disabled: false},
+			{Name: "job-b", Slug: "job-b", Disabled: false},
+			{Name: "other", Slug: "other", Disabled: false},
+		},
+		Execution: ExecutionSettings{Parallel: []ParallelBucket{
+			{Name: "Backups", Jobs: []string{"job-a", "job-b"}},
+		}},
+	})
+
+	if err := testStore.ToggleDisabledBucket("backups"); err != nil {
+		t.Fatalf("unexpected error toggling bucket: %v", err)
+	}
+	jobs := testStore.Jobs()
+	if !jobs[0].Disabled || !jobs[1].Disabled || jobs[2].Disabled {
+		t.Fatalf("expected only bucket jobs to be disabled, got: %#v", jobs)
+	}
+
+	if err := testStore.ToggleDisabledBucket("Backups"); err != nil {
+		t.Fatalf("unexpected error toggling bucket again: %v", err)
+	}
+	jobs = testStore.Jobs()
+	if jobs[0].Disabled || jobs[1].Disabled || jobs[2].Disabled {
+		t.Fatalf("expected bucket jobs to be re-enabled, got: %#v", jobs)
+	}
+
+	// A partially enabled bucket becomes fully enabled on toggle.
+	testStore.cfg.Jobs[0].Disabled = true
+	if err := testStore.ToggleDisabledBucket("Backups"); err != nil {
+		t.Fatalf("unexpected error toggling partial bucket: %v", err)
+	}
+	if testStore.Jobs()[0].Disabled || testStore.Jobs()[1].Disabled {
+		t.Fatal("expected a partially disabled bucket to be fully enabled")
+	}
+
+	if err := testStore.ToggleDisabledBucket("missing"); err == nil {
+		t.Fatal("expected error toggling missing bucket")
+	}
+}
+
 func TestGetEnvsForJob_MergesDefaultsAndOverrides(t *testing.T) {
 	setConfigForTest(t, Config{
 		JobDefaults: JobDefaults{
@@ -1015,6 +1057,129 @@ func TestValidateAndLoadConfig_AppliesEnvOverridesWithoutFileKeys(t *testing.T) 
 	}
 	if got := testStore.Auth().OIDC.ClientSecret; got != "injected-secret" {
 		t.Fatalf("expected client secret override, got %q", got)
+	}
+}
+
+func TestValidateAndLoadConfig_DefaultsToNoParallelJobs(t *testing.T) {
+	v := baseConfig()
+	if err := loadTestConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	if len(testStore.snapshot().Execution.Parallel) != 0 {
+		t.Fatal("expected execution.parallel to default to an empty list")
+	}
+}
+
+func TestValidateAndLoadConfig_ResolvesParallelBucketsToSlugs(t *testing.T) {
+	v := baseConfig()
+	v.Set("jobs", []map[string]any{
+		{"name": "Nightly Backup", "commands": []string{"echo one"}},
+		{"name": "Daily Report", "commands": []string{"echo two"}},
+	})
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"Nightly Backup"}},
+		{"name": "Reports", "jobs": []string{"daily-report"}},
+	})
+
+	if err := loadTestConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	parallel := testStore.snapshot().Execution.Parallel
+	want := []ParallelBucket{
+		{Name: "Backups", Jobs: []string{"nightly-backup"}},
+		{Name: "Reports", Jobs: []string{"daily-report"}},
+	}
+	if !reflect.DeepEqual(parallel, want) {
+		t.Fatalf("unexpected parallel buckets: got %v want %v", parallel, want)
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsUnknownParallelJob(t *testing.T) {
+	v := baseConfig()
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"Missing Job"}},
+	})
+
+	err := loadTestConfig(v)
+	if err == nil {
+		t.Fatal("expected unknown parallel job to be rejected")
+	}
+	if !strings.Contains(err.Error(), "Missing Job") {
+		t.Fatalf("expected error to name the unknown job, got: %v", err)
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsBlankParallelJob(t *testing.T) {
+	v := baseConfig()
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"   "}},
+	})
+
+	if err := loadTestConfig(v); err == nil {
+		t.Fatal("expected blank parallel job entry to be rejected")
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsEmptyParallelBucket(t *testing.T) {
+	v := baseConfig()
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{}},
+	})
+
+	if err := loadTestConfig(v); err == nil {
+		t.Fatal("expected empty parallel bucket to be rejected")
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsDuplicateParallelJobAcrossBuckets(t *testing.T) {
+	v := baseConfig()
+	v.Set("jobs", []map[string]any{
+		{"name": "Nightly Backup", "commands": []string{"echo one"}},
+	})
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"Nightly Backup"}},
+		{"name": "Cleanup", "jobs": []string{"nightly-backup"}},
+	})
+
+	err := loadTestConfig(v)
+	if err == nil {
+		t.Fatal("expected a job listed in two buckets to be rejected")
+	}
+	if !strings.Contains(err.Error(), "more than one bucket") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsDuplicateParallelBucketName(t *testing.T) {
+	v := baseConfig()
+	v.Set("jobs", []map[string]any{
+		{"name": "Nightly Backup", "commands": []string{"echo one"}},
+		{"name": "Daily Report", "commands": []string{"echo two"}},
+	})
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"Nightly Backup"}},
+		{"name": "backups", "jobs": []string{"Daily Report"}},
+	})
+
+	err := loadTestConfig(v)
+	if err == nil {
+		t.Fatal("expected duplicate bucket names to be rejected")
+	}
+	if !strings.Contains(err.Error(), "duplicated") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsBlankParallelBucketName(t *testing.T) {
+	v := baseConfig()
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "   ", "jobs": []string{"Auth Config Job"}},
+	})
+
+	if err := loadTestConfig(v); err == nil {
+		t.Fatal("expected blank parallel bucket name to be rejected")
 	}
 }
 

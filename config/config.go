@@ -23,17 +23,18 @@ const DefaultConfigFile = "./config/config.yaml"
 var defaultConfig []byte
 
 type Config struct {
-	LogLevel            slog.Level       `mapstructure:"log_level"`
-	TimeZone            *time.Location   `mapstructure:"time_zone"`
-	DeleteRunsAfterDays int              `mapstructure:"delete_runs_after_days" validate:"gte=0"`
-	DB                  DBSettings       `mapstructure:"db"`
-	Jobs                []Job            `mapstructure:"jobs" validate:"omitempty,dive"`
-	JobDefaults         JobDefaults      `mapstructure:"job_defaults"`
-	HealthCheck         HealthCheck      `mapstructure:"healthcheck" validate:"omitempty"`
-	Server              ServerSettings   `mapstructure:"server"`
-	Terminal            TerminalSettings `mapstructure:"terminal" validate:"omitempty"`
-	Software            []Software       `mapstructure:"software" validate:"omitempty,dive"`
-	Auth                AuthSettings     `mapstructure:"auth" validate:"omitempty"`
+	LogLevel            slog.Level        `mapstructure:"log_level"`
+	TimeZone            *time.Location    `mapstructure:"time_zone"`
+	DeleteRunsAfterDays int               `mapstructure:"delete_runs_after_days" validate:"gte=0"`
+	DB                  DBSettings        `mapstructure:"db"`
+	Jobs                []Job             `mapstructure:"jobs" validate:"omitempty,dive"`
+	JobDefaults         JobDefaults       `mapstructure:"job_defaults"`
+	Execution           ExecutionSettings `mapstructure:"execution"`
+	HealthCheck         HealthCheck       `mapstructure:"healthcheck" validate:"omitempty"`
+	Server              ServerSettings    `mapstructure:"server"`
+	Terminal            TerminalSettings  `mapstructure:"terminal" validate:"omitempty"`
+	Software            []Software        `mapstructure:"software" validate:"omitempty,dive"`
+	Auth                AuthSettings      `mapstructure:"auth" validate:"omitempty"`
 }
 
 type DBSettings struct {
@@ -90,6 +91,15 @@ type JobDefaults struct {
 	Envs         []Env         `mapstructure:"envs" validate:"dive"`
 	PreCommands  []string      `mapstructure:"pre_commands"`
 	PostCommands []string      `mapstructure:"post_commands"`
+}
+
+type ParallelBucket struct {
+	Name string   `mapstructure:"name" json:"name" validate:"required,not_blank"`
+	Jobs []string `mapstructure:"jobs" json:"jobs" validate:"min=1,dive,not_blank"`
+}
+
+type ExecutionSettings struct {
+	Parallel []ParallelBucket `mapstructure:"parallel" validate:"omitempty,dive"`
 }
 
 type HealthCheck struct {
@@ -232,6 +242,32 @@ func parse(v *viper.Viper) (Config, error) {
 		return Config{}, fmt.Errorf("configuration validation failed:\n%s", err)
 	}
 
+	parallelBuckets := make([]ParallelBucket, 0, len(parsed.Execution.Parallel))
+	seenBuckets := make(map[string]struct{}, len(parsed.Execution.Parallel))
+	seenParallel := make(map[string]struct{}, len(parsed.Execution.Parallel))
+	for bucketIdx, bucket := range parsed.Execution.Parallel {
+		bucketKey := strings.ToLower(strings.TrimSpace(bucket.Name))
+		if _, exists := seenBuckets[bucketKey]; exists {
+			return Config{}, fmt.Errorf("configuration validation failed: execution.parallel[%d].name %q is duplicated", bucketIdx, bucket.Name)
+		}
+		seenBuckets[bucketKey] = struct{}{}
+
+		slugs := make([]string, 0, len(bucket.Jobs))
+		for jobIdx, name := range bucket.Jobs {
+			job := parsed.JobByName(name)
+			if job == nil {
+				return Config{}, fmt.Errorf("configuration validation failed: execution.parallel[%d].jobs[%d] %q does not match a configured job", bucketIdx, jobIdx, name)
+			}
+			if _, exists := seenParallel[job.Slug]; exists {
+				return Config{}, fmt.Errorf("configuration validation failed: execution.parallel[%d].jobs[%d] %q is listed in more than one bucket", bucketIdx, jobIdx, name)
+			}
+			seenParallel[job.Slug] = struct{}{}
+			slugs = append(slugs, job.Slug)
+		}
+		parallelBuckets = append(parallelBuckets, ParallelBucket{Name: bucket.Name, Jobs: slugs})
+	}
+	parsed.Execution.Parallel = parallelBuckets
+
 	if parsed.Server.RateLimit.Enabled && parsed.Server.RateLimit.Rate <= 0 {
 		return Config{}, fmt.Errorf("configuration validation failed: server.rate_limit.rate must be greater than 0 when the rate limiter is enabled")
 	}
@@ -333,6 +369,32 @@ func (c Config) AllCrons() map[string][]Job {
 		cronJobs[cron] = append(cronJobs[cron], job)
 	}
 	return cronJobs
+}
+
+func (c Config) parallelBucketForJob(job *Job) (ParallelBucket, bool) {
+	if job == nil {
+		return ParallelBucket{}, false
+	}
+	idx := slices.IndexFunc(c.Execution.Parallel, func(bucket ParallelBucket) bool {
+		return slices.Contains(bucket.Jobs, job.Slug)
+	})
+	if idx == -1 {
+		return ParallelBucket{}, false
+	}
+	return c.Execution.Parallel[idx], true
+}
+
+func (c Config) IsParallelJob(job *Job) bool {
+	_, ok := c.parallelBucketForJob(job)
+	return ok
+}
+
+func (c Config) BucketForJob(job *Job) string {
+	bucket, ok := c.parallelBucketForJob(job)
+	if !ok {
+		return ""
+	}
+	return bucket.Name
 }
 
 type OrderedEnvs struct {

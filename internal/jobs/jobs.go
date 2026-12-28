@@ -21,8 +21,9 @@ import (
 )
 
 var (
-	ErrRunActive   = errors.New("a run is already active")
-	ErrJobNotFound = errors.New("job not found")
+	ErrRunActive      = errors.New("a run is already active")
+	ErrJobNotFound    = errors.New("job not found")
+	ErrBucketNotFound = errors.New("bucket not found")
 )
 
 func formatTime(startTime int64) string {
@@ -49,7 +50,8 @@ func generateUniqueTimestamp() int64 {
 
 type JobView struct {
 	config.Job
-	Runs []RunView `json:"runs"`
+	Bucket string    `json:"bucket,omitempty"`
+	Runs   []RunView `json:"runs"`
 }
 
 type RunView struct {
@@ -156,15 +158,15 @@ type runStore interface {
 }
 
 type JobService struct {
-	cfg        *config.Store
-	DB         *sql.DB
-	Queries    runStore
-	Scheduler  *scheduler.Scheduler
-	Events     *events.Event
-	jobCtx     context.Context
-	jobCancel  context.CancelFunc
-	jobMu      sync.Mutex
-	jobRunning bool
+	cfg           *config.Store
+	DB            *sql.DB
+	Queries       runStore
+	Scheduler     *scheduler.Scheduler
+	Events        *events.Event
+	jobCtx        context.Context
+	jobCancel     context.CancelFunc
+	jobMu         sync.Mutex
+	activeBatches int
 }
 
 func (js *JobService) IsIdle() bool {
@@ -175,7 +177,7 @@ func (js *JobService) IsIdle() bool {
 func (js *JobService) CanStartRun() bool {
 	js.jobMu.Lock()
 	defer js.jobMu.Unlock()
-	return !js.jobRunning && js.IsIdle()
+	return js.activeBatches == 0 && js.IsIdle()
 }
 
 func (js *JobService) sendRunState() {
@@ -196,7 +198,7 @@ func (js *JobService) Shutdown() {
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		js.jobMu.Lock()
-		running := js.jobRunning
+		running := js.activeBatches > 0
 		js.jobMu.Unlock()
 		if !running || time.Now().After(deadline) {
 			break
@@ -221,32 +223,45 @@ func (js *JobService) deleteOrphanedRuns() {
 }
 
 func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
+	if len(jobs) == 0 {
+		jobs = js.cfg.Jobs()
+	}
+
+	parallelJobs := make([]*config.Job, 0, len(jobs))
+	sequentialJobs := make([]*config.Job, 0, len(jobs))
+	for i := range jobs {
+		if jobs[i].Disabled {
+			continue
+		}
+		if js.cfg.IsParallelJob(&jobs[i]) {
+			parallelJobs = append(parallelJobs, &jobs[i])
+		} else {
+			sequentialJobs = append(sequentialJobs, &jobs[i])
+		}
+	}
+
 	js.jobMu.Lock()
-	if js.jobRunning || !js.IsIdle() {
+	if len(sequentialJobs) > 0 && (js.activeBatches > 0 || !js.IsIdle()) {
 		js.jobMu.Unlock()
 		return false, ErrRunActive
 	}
-	js.jobRunning = true
+	js.activeBatches++
 	js.jobMu.Unlock()
 	defer func() {
 		js.jobMu.Lock()
-		js.jobRunning = false
+		js.activeBatches--
 		js.jobMu.Unlock()
 		js.sendRunState()
 	}()
 	js.sendRunState()
 
-	if len(jobs) == 0 {
-		jobs = js.cfg.Jobs()
-	}
-
 	healthcheck.SendStart(js.cfg.Healthcheck())
-	var succeeded = true
-	for _, job := range jobs {
-		if job.Disabled {
-			continue
-		}
-		if !js.runJob(&job) {
+	succeeded := true
+	if len(parallelJobs) > 0 && !js.runJobsConcurrently(parallelJobs) {
+		succeeded = false
+	}
+	for _, job := range sequentialJobs {
+		if !js.runJob(job) {
 			succeeded = false
 		}
 	}
@@ -254,6 +269,30 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 		healthcheck.SendEnd(js.cfg.Healthcheck())
 	}
 	return succeeded, nil
+}
+
+func (js *JobService) runJobsConcurrently(jobs []*config.Job) bool {
+	results := make(chan bool, len(jobs))
+	var wg sync.WaitGroup
+
+	for _, job := range jobs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results <- js.runJob(job)
+		}()
+	}
+
+	wg.Wait()
+	close(results)
+
+	succeeded := true
+	for jobSucceeded := range results {
+		if !jobSucceeded {
+			succeeded = false
+		}
+	}
+	return succeeded
 }
 
 func (js *JobService) StartJob(name string) error {
@@ -278,6 +317,10 @@ func (js *JobService) ChangeJob(action Action, name string) error {
 	case Toggle:
 		if err := js.cfg.ToggleDisabledJob(name); err != nil {
 			return ErrJobNotFound
+		}
+	case ToggleBucket:
+		if err := js.cfg.ToggleDisabledBucket(name); err != nil {
+			return ErrBucketNotFound
 		}
 	}
 	return nil
@@ -380,14 +423,13 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 	result := make([]JobView, 0, len(jobs))
 	for _, job := range jobs {
 		result = append(result, JobView{
-			Job: config.Job{
-				Name:        job.Name,
-				Slug:        job.Slug,
-				Cron:        js.cfg.CronForJob(&job),
-				DisableCron: job.DisableCron,
-				Disabled:    job.Disabled,
-			},
-			Runs: runsByJob[job.Name],
+			Name:        job.Name,
+			Slug:        job.Slug,
+			Cron:        js.cfg.CronForJob(&job),
+			DisableCron: job.DisableCron,
+			Disabled:    job.Disabled,
+			Bucket:      js.cfg.BucketForJob(&job),
+			Runs:        runsByJob[job.Name],
 		})
 	}
 
