@@ -45,7 +45,7 @@ func (cs *CommandsService) execute(cmdString string, job *config.Job) {
 	settings := cs.cfg.TerminalSettings()
 	if job == nil {
 		cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command: %s", cmdString))
-		out, err := execute(cmdString, settings)
+		out, err := executeWithEnv(cmdString, settings, nil)
 		if err != nil {
 			cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 		}
@@ -61,10 +61,6 @@ func (cs *CommandsService) execute(cmdString string, job *config.Job) {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))
 	}
 	cs.Events.SendCommandEvent(int(Info), out)
-}
-
-func execute(cmdString string, settings config.TerminalSettings) (string, error) {
-	return executeWithEnv(cmdString, settings, nil)
 }
 
 func executeWithEnv(cmdString string, settings config.TerminalSettings, env []string) (string, error) {

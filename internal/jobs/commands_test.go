@@ -46,7 +46,7 @@ func expansionTestSettings() config.TerminalSettings {
 }
 
 func TestExecute_EmptyCommandRejected(t *testing.T) {
-	_, err := execute("   ", testTerminalSettings())
+	_, err := executeWithEnv("   ", testTerminalSettings(), nil)
 	if err == nil {
 		t.Fatal("expected error for empty command, got nil")
 	}
@@ -56,7 +56,7 @@ func TestExecute_EmptyCommandRejected(t *testing.T) {
 }
 
 func TestExecute_DisallowedCommandRejected(t *testing.T) {
-	_, err := execute("whoami", testTerminalSettings())
+	_, err := executeWithEnv("whoami", testTerminalSettings(), nil)
 	if err == nil {
 		t.Fatal("expected error for disallowed command, got nil")
 	}
@@ -66,7 +66,7 @@ func TestExecute_DisallowedCommandRejected(t *testing.T) {
 }
 
 func TestExecute_DisallowedArgumentRejected(t *testing.T) {
-	_, err := execute("docker images", testTerminalSettings())
+	_, err := executeWithEnv("docker images", testTerminalSettings(), nil)
 	if err == nil {
 		t.Fatal("expected error for disallowed argument, got nil")
 	}
@@ -76,7 +76,7 @@ func TestExecute_DisallowedArgumentRejected(t *testing.T) {
 }
 
 func TestExecute_CommandWithNoArgsRejectedWhenArgsProvided(t *testing.T) {
-	_, err := execute("echo hello", testTerminalSettings())
+	_, err := executeWithEnv("echo hello", testTerminalSettings(), nil)
 	if err == nil {
 		t.Fatal("expected error for command arguments, got nil")
 	}
@@ -93,7 +93,7 @@ func TestExecute_AllowAllArgsCommandAccepted(t *testing.T) {
 		},
 	}
 
-	out, err := execute("echo hello", settings)
+	out, err := executeWithEnv("echo hello", settings, nil)
 	if err != nil {
 		t.Fatalf("expected command to succeed, got error: %v", err)
 	}
