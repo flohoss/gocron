@@ -4,6 +4,11 @@ import type { JobView, RunView } from '../client/types.gen';
 import { getJobs, getRuns } from '../client/sdk.gen';
 import { useRoute } from 'vue-router';
 
+export type JobCheckChange = {
+  name: string;
+  enabled: boolean;
+};
+
 export type EventInfo = {
   idle: boolean;
   run?: RunView;
@@ -25,6 +30,7 @@ export const useJobs = createGlobalState(() => {
   const loadJobs = ref(false);
   const checked = ref<string[]>([]);
   const search = ref('');
+  const pendingToggles = new Map<string, boolean>();
 
   const disabled = computed(() => loading.value || !idle.value);
   const currentJob = computed(() => {
@@ -66,9 +72,42 @@ export const useJobs = createGlobalState(() => {
     jobs.value.clear();
     newJobs.forEach((job) => jobs.value.set(job.name, job));
     checked.value = newJobs.reduce<string[]>((acc, job) => {
-      if (!job.disabled) acc.push(job.name);
+      const enabled = pendingToggles.get(job.name) ?? !job.disabled;
+      if (enabled) acc.push(job.name);
       return acc;
     }, []);
+  }
+
+  async function commitChecked(changes: JobCheckChange[], request: () => Promise<unknown>): Promise<void> {
+    if (changes.length === 0) return;
+
+    const previous = new Map(changes.map((change) => [change.name, checked.value.includes(change.name)]));
+    const next = new Set(checked.value);
+    for (const change of changes) {
+      pendingToggles.set(change.name, change.enabled);
+      if (change.enabled) {
+        next.add(change.name);
+      } else {
+        next.delete(change.name);
+      }
+    }
+    checked.value = [...next];
+
+    try {
+      await request();
+      for (const change of changes) pendingToggles.delete(change.name);
+    } catch {
+      const reverted = new Set(checked.value);
+      for (const change of changes) {
+        pendingToggles.delete(change.name);
+        if (previous.get(change.name)) {
+          reverted.add(change.name);
+        } else {
+          reverted.delete(change.name);
+        }
+      }
+      checked.value = [...reverted];
+    }
   }
 
   function parseEventInfo(info: string | null, onJobs?: () => void): void {
@@ -163,7 +202,6 @@ export const useJobs = createGlobalState(() => {
     jobs,
     search,
     filteredJobs,
-    buckets,
     filteredBuckets,
     loading,
     loadJobs,
@@ -171,6 +209,7 @@ export const useJobs = createGlobalState(() => {
     currentJob,
     checked,
     jobsUnchecked,
+    commitChecked,
     parseEventInfo,
     fetchJobs,
     fetchJob,

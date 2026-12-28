@@ -1,41 +1,13 @@
 <script lang="ts" setup>
-import { type JobBucket, useJobs } from '../../stores/useJobs';
+import { type JobBucket, type JobCheckChange, useJobs } from '../../stores/useJobs';
 import { putJob } from '../../client/sdk.gen';
 
-const { jobs, filteredJobs, filteredBuckets, search, loading, checked } = useJobs();
+const { jobs, filteredJobs, filteredBuckets, search, checked, commitChecked } = useJobs();
 
-async function withMinLoading<T>(fn: () => Promise<T>, minDuration = 500): Promise<T> {
-  const start = Date.now();
-  loading.value = true;
-
-  try {
-    const result = await fn();
-    const elapsed = Date.now() - start;
-    if (elapsed < minDuration) {
-      await new Promise((resolve) => setTimeout(resolve, minDuration - elapsed));
-    }
-    return result;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function toggleJob(event: Event, id: string) {
-  const input = event.target as HTMLInputElement;
-  const original = input.checked;
-
-  await withMinLoading(async () => {
-    try {
-      await putJob({ query: { name: id, action: 'toggle' } });
-      if (original) {
-        if (!checked.value.includes(id)) checked.value.push(id);
-      } else {
-        checked.value = checked.value.filter((x) => x !== id);
-      }
-    } catch {
-      input.checked = !original;
-    }
-  });
+function toggleJob(id: string) {
+  const enabled = !checked.value.includes(id);
+  const change: JobCheckChange = { name: id, enabled };
+  return commitChecked([change], () => putJob({ query: { name: id, action: 'toggle' }, throwOnError: true }));
 }
 
 type JobAction = 'disable_all' | 'enable_all' | 'enable_scheduled' | 'enable_non_scheduled';
@@ -44,22 +16,12 @@ function isBucketChecked(bucket: JobBucket): boolean {
   return bucket.jobs.length > 0 && bucket.jobs.every((name) => checked.value.includes(name));
 }
 
-async function toggleBucket(bucket: JobBucket) {
-  const wasChecked = isBucketChecked(bucket);
-
-  await withMinLoading(async () => {
-    try {
-      await putJob({ query: { name: bucket.name, action: 'toggle_bucket' } });
-      if (wasChecked) {
-        const names = new Set(bucket.jobs);
-        checked.value = checked.value.filter((name) => !names.has(name));
-      } else {
-        for (const name of bucket.jobs) {
-          if (!checked.value.includes(name)) checked.value.push(name);
-        }
-      }
-    } catch {
-      // leave selection unchanged on request failure
+function toggleBucket(bucket: JobBucket) {
+  const enabled = !isBucketChecked(bucket);
+  const changes: JobCheckChange[] = bucket.jobs.filter((name) => checked.value.includes(name) !== enabled).map((name) => ({ name, enabled }));
+  return commitChecked(changes, async () => {
+    for (const change of changes) {
+      await putJob({ query: { name: change.name, action: 'toggle' }, throwOnError: true });
     }
   });
 }
@@ -77,11 +39,10 @@ function selectedJobs(action: JobAction): string[] {
   }
 }
 
-async function changeAction(action: JobAction) {
-  await withMinLoading(async () => {
-    await putJob({ query: { action: action } });
-    checked.value = selectedJobs(action);
-  });
+function changeAction(action: JobAction) {
+  const selected = new Set(selectedJobs(action));
+  const changes: JobCheckChange[] = [...jobs.value.keys()].map((name) => ({ name, enabled: selected.has(name) }));
+  return commitChecked(changes, () => putJob({ query: { action }, throwOnError: true }));
 }
 </script>
 
@@ -91,17 +52,16 @@ async function changeAction(action: JobAction) {
       <div class="grid gap-1">
         <h3 class="text-lg font-bold">Select Jobs</h3>
         <div class="flex flex-wrap gap-2 text-secondary text-sm">
-          <button :disabled="loading" @click="changeAction('enable_all')" class="link link-hover hover:text-primary">All Jobs</button>
+          <button @click="changeAction('enable_all')" class="link link-hover hover:text-primary">All Jobs</button>
           |
-          <button :disabled="loading" @click="changeAction('disable_all')" class="link link-hover hover:text-primary">No Jobs</button>
+          <button @click="changeAction('disable_all')" class="link link-hover hover:text-primary">No Jobs</button>
           |
-          <button :disabled="loading" @click="changeAction('enable_scheduled')" class="link link-hover hover:text-primary">All Scheduled Jobs</button>
+          <button @click="changeAction('enable_scheduled')" class="link link-hover hover:text-primary">All Scheduled Jobs</button>
           |
-          <button :disabled="loading" @click="changeAction('enable_non_scheduled')" class="link link-hover hover:text-primary">All Non-Scheduled Jobs</button>
+          <button @click="changeAction('enable_non_scheduled')" class="link link-hover hover:text-primary">All Non-Scheduled Jobs</button>
           <template v-for="bucket in filteredBuckets" :key="bucket.name">
             |
             <button
-              :disabled="loading"
               :title="isBucketChecked(bucket) ? 'Disable all jobs in this bucket' : 'Enable all jobs in this bucket'"
               :data-bucket-checked="isBucketChecked(bucket)"
               data-test-id="bucket-toggle"
@@ -121,13 +81,12 @@ async function changeAction(action: JobAction) {
       <div class="grid sm:grid-cols-2 gap-2">
         <label class="label flex gap-5" v-for="[id] in filteredJobs.entries()" :key="id" data-test-id="job-toggle" :data-test-job="id">
           <input
-            @change.prevent="(e) => toggleJob(e, id)"
+            @change.prevent="toggleJob(id)"
             :value="id"
             type="checkbox"
             class="toggle"
             :checked="checked.includes(id)"
             :class="checked.includes(id) ? 'toggle-primary' : 'toggle-neutral'"
-            :disabled="loading"
           />
           <span class="truncate max-w-40">
             {{ id }}
@@ -135,7 +94,7 @@ async function changeAction(action: JobAction) {
         </label>
       </div>
     </div>
-    <form v-if="!loading" method="dialog" class="modal-backdrop">
+    <form method="dialog" class="modal-backdrop">
       <button>close</button>
     </form>
   </dialog>
