@@ -7,6 +7,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
+	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/jobs"
 )
 
@@ -18,7 +19,7 @@ type JobLister interface {
 type JobRunner interface {
 	RunAllJobs() (bool, error)
 	StartJob(name string) error
-	ChangeJob(action jobs.Action, name string) error
+	ChangeJobs(states []config.JobState) error
 }
 
 type JobService interface {
@@ -134,17 +135,16 @@ func (jh *JobHandler) changeJobOperation() huma.Operation {
 		OperationID: "put-job",
 		Method:      http.MethodPut,
 		Path:        "/api/jobs",
-		Summary:     "Change job",
-		Description: "Change single job.",
+		Summary:     "Change jobs",
+		Description: "Set the disabled state of the listed jobs.",
 		Tags:        []string{"Jobs"},
 	}
 }
 
 func (jh *JobHandler) changeJobHandler(ctx context.Context, input *struct {
-	Name   string      `query:"name" maxLength:"255" doc:"job name"`
-	Action jobs.Action `query:"action" enum:"toggle,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
+	Body []config.JobState `minItems:"1" uniqueItems:"true" doc:"jobs to update"`
 }) (*struct{}, error) {
-	if err := jh.jobs.ChangeJob(input.Action, input.Name); err != nil {
+	if err := jh.jobs.ChangeJobs(input.Body); err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
 		}

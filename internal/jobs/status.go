@@ -12,13 +12,3 @@ const (
 func (s Status) Int64() int64 {
 	return int64(s)
 }
-
-type Action string
-
-const (
-	Toggle             Action = "toggle"
-	EnableAll          Action = "enable_all"
-	DisableAll         Action = "disable_all"
-	EnableScheduled    Action = "enable_scheduled"
-	EnableNonScheduled Action = "enable_non_scheduled"
-)

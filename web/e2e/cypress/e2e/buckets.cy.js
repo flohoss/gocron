@@ -11,18 +11,31 @@ describe('Parallel buckets', () => {
     cy.get('form.modal-backdrop button').click({ force: true });
   });
 
-  it('should toggle every job in a bucket', () => {
+  it('should toggle every job in a bucket with one request', () => {
     cy.visit('/');
+    cy.intercept('PUT', '/api/jobs').as('changeJobs');
 
     cy.get('[data-test-id="select-button"]').click();
 
     cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('be.enabled').click();
+    cy.wait('@changeJobs')
+      .its('request.body')
+      .should('deep.equal', [
+        { name: 'E2E Parallel One', disabled: true },
+        { name: 'E2E Parallel Two', disabled: true },
+      ]);
     cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('have.attr', 'data-bucket-checked', 'false');
 
     cy.get('[data-test-job="E2E Parallel One"] input[type="checkbox"]').should('not.be.checked');
     cy.get('[data-test-job="E2E Parallel Two"] input[type="checkbox"]').should('not.be.checked');
 
     cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('be.enabled').click();
+    cy.wait('@changeJobs')
+      .its('request.body')
+      .should('deep.equal', [
+        { name: 'E2E Parallel One', disabled: false },
+        { name: 'E2E Parallel Two', disabled: false },
+      ]);
     cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('have.attr', 'data-bucket-checked', 'true');
     cy.get('[data-test-job="E2E Parallel One"] input[type="checkbox"]').should('be.checked');
     cy.get('[data-test-job="E2E Parallel Two"] input[type="checkbox"]').should('be.checked');

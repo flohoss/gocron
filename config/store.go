@@ -272,47 +272,23 @@ func (s *Store) Auth() AuthSettings {
 	return s.snapshot().Auth
 }
 
-func (s *Store) EnableAllJobs() {
+func (s *Store) SetJobStates(states []JobState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i := range s.cfg.Jobs {
-		s.cfg.Jobs[i].Disabled = false
-	}
-}
 
-func (s *Store) DisableAllJobs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.cfg.Jobs {
-		s.cfg.Jobs[i].Disabled = true
+	updates := make(map[int]bool, len(states))
+	for _, state := range states {
+		idx := slices.IndexFunc(s.cfg.Jobs, func(job Job) bool {
+			return job.Slug == state.Name || strings.EqualFold(job.Name, state.Name)
+		})
+		if idx == -1 {
+			return fmt.Errorf("job %q not found", state.Name)
+		}
+		updates[idx] = state.Disabled
 	}
-}
 
-func (s *Store) EnableScheduledJobs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.cfg.Jobs {
-		s.cfg.Jobs[i].Disabled = s.cfg.Jobs[i].DisableCron
+	for idx, disabled := range updates {
+		s.cfg.Jobs[idx].Disabled = disabled
 	}
-}
-
-func (s *Store) EnableNonScheduledJobs() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.cfg.Jobs {
-		s.cfg.Jobs[i].Disabled = !s.cfg.Jobs[i].DisableCron
-	}
-}
-
-func (s *Store) ToggleDisabledJob(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	idx := slices.IndexFunc(s.cfg.Jobs, func(job Job) bool {
-		return strings.EqualFold(job.Name, name)
-	})
-	if idx == -1 {
-		return fmt.Errorf("job %q not found", name)
-	}
-	s.cfg.Jobs[idx].Disabled = !s.cfg.Jobs[idx].Disabled
 	return nil
 }

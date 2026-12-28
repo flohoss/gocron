@@ -4,10 +4,13 @@ import { putJob } from '../../client/sdk.gen';
 
 const { jobs, filteredJobs, filteredBuckets, search, checked, commitChecked } = useJobs();
 
+function commitStates(changes: JobCheckChange[]) {
+  return commitChecked(changes, () => putJob({ body: changes.map((change) => ({ name: change.name, disabled: !change.enabled })), throwOnError: true }));
+}
+
 function toggleJob(id: string) {
   const enabled = !checked.value.includes(id);
-  const change: JobCheckChange = { name: id, enabled };
-  return commitChecked([change], () => putJob({ query: { name: id, action: 'toggle' }, throwOnError: true }));
+  return commitStates([{ name: id, enabled }]);
 }
 
 type JobAction = 'disable_all' | 'enable_all' | 'enable_scheduled' | 'enable_non_scheduled';
@@ -19,11 +22,7 @@ function isBucketChecked(bucket: JobBucket): boolean {
 function toggleBucket(bucket: JobBucket) {
   const enabled = !isBucketChecked(bucket);
   const changes: JobCheckChange[] = bucket.jobs.filter((name) => checked.value.includes(name) !== enabled).map((name) => ({ name, enabled }));
-  return commitChecked(changes, async () => {
-    for (const change of changes) {
-      await putJob({ query: { name: change.name, action: 'toggle' }, throwOnError: true });
-    }
-  });
+  return commitStates(changes);
 }
 
 function selectedJobs(action: JobAction): string[] {
@@ -41,8 +40,10 @@ function selectedJobs(action: JobAction): string[] {
 
 function changeAction(action: JobAction) {
   const selected = new Set(selectedJobs(action));
-  const changes: JobCheckChange[] = [...jobs.value.keys()].map((name) => ({ name, enabled: selected.has(name) }));
-  return commitChecked(changes, () => putJob({ query: { action }, throwOnError: true }));
+  const changes: JobCheckChange[] = [...jobs.value.keys()]
+    .filter((name) => checked.value.includes(name) !== selected.has(name))
+    .map((name) => ({ name, enabled: selected.has(name) }));
+  return commitStates(changes);
 }
 </script>
 

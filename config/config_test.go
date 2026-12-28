@@ -67,62 +67,45 @@ func TestTerminalSettingsHydrate_PopulatesAllowedArgsMap(t *testing.T) {
 	}
 }
 
-func TestEnableAndDisableAllJobs(t *testing.T) {
+func TestSetJobStates(t *testing.T) {
 	setConfigForTest(t, Config{
 		Jobs: []Job{
-			{Name: "a", Disabled: true},
-			{Name: "b", Disabled: false},
+			{Name: "job-a", Slug: "job-a", Disabled: false},
+			{Name: "Job B [special]", Slug: "job-b-special", Disabled: true},
+			{Name: "job-c", Slug: "job-c", Disabled: false},
 		},
 	})
 
-	testStore.EnableAllJobs()
-	jobs := testStore.Jobs()
-	if jobs[0].Disabled || jobs[1].Disabled {
-		t.Fatalf("expected all jobs enabled, got: %#v", jobs)
-	}
-
-	testStore.DisableAllJobs()
-	jobs = testStore.Jobs()
-	if !jobs[0].Disabled || !jobs[1].Disabled {
-		t.Fatalf("expected all jobs disabled, got: %#v", jobs)
-	}
-}
-
-func TestEnableScheduledAndNonScheduledJobs(t *testing.T) {
-	setConfigForTest(t, Config{
-		Jobs: []Job{
-			{Name: "scheduled", DisableCron: false},
-			{Name: "manual", DisableCron: true},
-		},
+	err := testStore.SetJobStates([]JobState{
+		{Name: "job-a", Disabled: true},
+		{Name: "Job B [special]", Disabled: false},
 	})
-
-	testStore.EnableScheduledJobs()
+	if err != nil {
+		t.Fatalf("expected no error updating existing jobs, got: %v", err)
+	}
 	jobs := testStore.Jobs()
-	if jobs[0].Disabled || !jobs[1].Disabled {
-		t.Fatalf("expected only scheduled jobs enabled, got: %#v", jobs)
+	if !jobs[0].Disabled {
+		t.Fatal("expected job-a to be disabled")
+	}
+	if jobs[1].Disabled {
+		t.Fatal("expected Job B [special] to be enabled")
+	}
+	if jobs[2].Disabled {
+		t.Fatal("expected job-c to remain unchanged")
 	}
 
-	testStore.EnableNonScheduledJobs()
-	jobs = testStore.Jobs()
-	if !jobs[0].Disabled || jobs[1].Disabled {
-		t.Fatalf("expected only non-scheduled jobs enabled, got: %#v", jobs)
+	if err := testStore.SetJobStates([]JobState{{Name: "job-c", Disabled: true}, {Name: "missing", Disabled: true}}); err == nil {
+		t.Fatal("expected error updating missing job")
 	}
-}
+	if testStore.Jobs()[2].Disabled {
+		t.Fatal("expected job-c to remain unchanged when another name is missing")
+	}
 
-func TestToggleDisabledJob(t *testing.T) {
-	setConfigForTest(t, Config{
-		Jobs: []Job{{Name: "job-a", Disabled: false}},
-	})
-
-	if err := testStore.ToggleDisabledJob("job-a"); err != nil {
-		t.Fatalf("expected no error toggling existing job, got: %v", err)
+	if err := testStore.SetJobStates([]JobState{{Name: "job-a", Disabled: false}, {Name: "JOB-A", Disabled: true}}); err != nil {
+		t.Fatalf("expected no error updating a job by name and slug, got: %v", err)
 	}
 	if !testStore.Jobs()[0].Disabled {
-		t.Fatal("expected job to be disabled after toggle")
-	}
-
-	if err := testStore.ToggleDisabledJob("missing"); err == nil {
-		t.Fatal("expected error toggling missing job")
+		t.Fatal("expected the last state to win when name and slug match the same job")
 	}
 }
 

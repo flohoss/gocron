@@ -84,6 +84,11 @@ type Job struct {
 	Disabled        bool           `json:"disabled"`
 }
 
+type JobState struct {
+	Name     string `json:"name" minLength:"1" maxLength:"255" doc:"job name or slug"`
+	Disabled bool   `json:"disabled" doc:"desired disabled state"`
+}
+
 type JobDefaults struct {
 	Cron         string        `mapstructure:"cron" validate:"omitempty,cron"`
 	Timeout      time.Duration `mapstructure:"timeout" validate:"gte=0"`

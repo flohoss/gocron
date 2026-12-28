@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/danielgtaylor/huma/v2"
+	"github.com/danielgtaylor/huma/v2/humatest"
 
+	"github.com/flohoss/gocron/config"
 	"github.com/flohoss/gocron/internal/jobs"
 )
 
@@ -17,6 +19,25 @@ type failingListJobsService struct {
 
 func (s *failingListJobsService) ListJobs() ([]jobs.JobView, error) {
 	return nil, errors.New("database is locked (5) (SQLITE_BUSY)")
+}
+
+type recordingJobService struct {
+	stubJobService
+	states []config.JobState
+	err    error
+}
+
+func (s *recordingJobService) ChangeJobs(states []config.JobState) error {
+	s.states = append([]config.JobState(nil), states...)
+	return s.err
+}
+
+func changeJobsTestAPI(t *testing.T, service JobService) humatest.TestAPI {
+	t.Helper()
+	_, api := humatest.New(t)
+	h := NewJobHandler(service)
+	huma.Register(api, h.changeJobOperation(), h.changeJobHandler)
+	return api
 }
 
 func TestListJobsHandler_ReturnsServiceUnavailableOnQueryError(t *testing.T) {
@@ -35,5 +56,71 @@ func TestListJobsHandler_ReturnsServiceUnavailableOnQueryError(t *testing.T) {
 	}
 	if statusErr.GetStatus() != http.StatusServiceUnavailable {
 		t.Fatalf("expected status %d, got %d", http.StatusServiceUnavailable, statusErr.GetStatus())
+	}
+}
+
+func TestChangeJobHandler_SetsJobStatesFromBody(t *testing.T) {
+	// Names with spaces and symbols must round-trip through the JSON body
+	// instead of a query string, and a single job is still a one-item array.
+	service := &recordingJobService{}
+	api := changeJobsTestAPI(t, service)
+
+	want := []config.JobState{
+		{Name: "Job A & B", Disabled: true},
+		{Name: "Job C/D", Disabled: false},
+	}
+	rec := api.Put("/api/jobs", want)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(service.states) != len(want) {
+		t.Fatalf("unexpected states forwarded: %#v", service.states)
+	}
+	for i := range want {
+		if service.states[i] != want[i] {
+			t.Fatalf("state %d = %#v, want %#v", i, service.states[i], want[i])
+		}
+	}
+
+	rec = api.Put("/api/jobs", []config.JobState{{Name: "Single Job", Disabled: false}})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for single job, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(service.states) != 1 || service.states[0] != (config.JobState{Name: "Single Job", Disabled: false}) {
+		t.Fatalf("unexpected states forwarded: %#v", service.states)
+	}
+}
+
+func TestChangeJobHandler_RejectsInvalidBodies(t *testing.T) {
+	api := changeJobsTestAPI(t, &recordingJobService{})
+
+	cases := []struct {
+		name   string
+		args   []any
+		status int
+	}{
+		{name: "missing body", status: http.StatusBadRequest},
+		{name: "empty body", args: []any{[]config.JobState{}}, status: http.StatusUnprocessableEntity},
+		{name: "blank name", args: []any{[]config.JobState{{Name: "", Disabled: true}}}, status: http.StatusUnprocessableEntity},
+		{name: "duplicate jobs", args: []any{[]config.JobState{{Name: "Job A", Disabled: true}, {Name: "Job A", Disabled: true}}}, status: http.StatusUnprocessableEntity},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := api.Put("/api/jobs", tc.args...)
+			if rec.Code != tc.status {
+				t.Fatalf("expected %d, got %d: %s", tc.status, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestChangeJobHandler_ReturnsNotFoundForMissingJob(t *testing.T) {
+	service := &recordingJobService{err: jobs.ErrJobNotFound}
+	api := changeJobsTestAPI(t, service)
+
+	rec := api.Put("/api/jobs", []config.JobState{{Name: "Missing Job", Disabled: true}})
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

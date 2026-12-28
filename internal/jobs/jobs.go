@@ -303,20 +303,9 @@ func (js *JobService) StartJob(name string) error {
 	return nil
 }
 
-func (js *JobService) ChangeJob(action Action, name string) error {
-	switch action {
-	case DisableAll:
-		js.cfg.DisableAllJobs()
-	case EnableAll:
-		js.cfg.EnableAllJobs()
-	case EnableScheduled:
-		js.cfg.EnableScheduledJobs()
-	case EnableNonScheduled:
-		js.cfg.EnableNonScheduledJobs()
-	case Toggle:
-		if err := js.cfg.ToggleDisabledJob(name); err != nil {
-			return ErrJobNotFound
-		}
+func (js *JobService) ChangeJobs(states []config.JobState) error {
+	if err := js.cfg.SetJobStates(states); err != nil {
+		return ErrJobNotFound
 	}
 	return nil
 }
