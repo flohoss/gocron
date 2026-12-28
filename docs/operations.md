@@ -4,7 +4,16 @@ Because GoCron executes shell commands on a schedule, it's important to understa
 
 ## Concurrency and overlapping runs
 
-GoCron is **single-flight**: while any job is running, no other job will start. Scheduled runs that arrive while a job is active are **skipped**, not queued. If you need parallel jobs, run multiple GoCron instances with separate config files.
+GoCron is **single-flight by default**: while a sequential job is running, another sequential job does not start, and a scheduled batch that arrives while it is active is **skipped**, not queued.
+
+Jobs in named `execution.parallel` buckets opt out of that restriction:
+
+- Jobs within the same bucket run concurrently when triggered in the same schedule batch.
+- Jobs in different buckets are independent, and may start while other buckets or sequential jobs are running.
+- Their schedules may overlap.
+- They still block sequential jobs: a sequential batch that arrives while any job (including a parallel one) is running is skipped.
+
+Jobs not listed remain part of normal batches and execute sequentially. Each job keeps its own environment variables and run logs — each job's variables are passed directly to its own commands — so parallel runs cannot overwrite each other's environment. The run button in the UI remains disabled while any run is active; trigger overlapping runs from cron schedules.
 
 ## Missed schedules
 

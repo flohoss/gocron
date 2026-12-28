@@ -6,6 +6,7 @@ GoCron reads `./config/config.yaml` by default. Override the path with `--config
 
 - [Job defaults](#job-defaults)
 - [Jobs](#jobs)
+- [Execution](#execution)
 - [Software](#software)
 - [Environment overrides](#environment-overrides-gc)
 - [Running behind a proxy](#running-behind-a-proxy)
@@ -36,6 +37,9 @@ server:
   #   enabled: true
   #   rate: 20 # Requests per second per client IP
   #   burst: 40
+
+execution:
+  parallel: [] # Named buckets of jobs allowed to run concurrently
 
 job_defaults:
   cron: '0 3 * * 0' # Inherited by jobs without their own cron
@@ -112,6 +116,26 @@ commands:
     echo "proceeding"
 ```
 
+## Execution
+
+GoCron runs jobs sequentially by default. `execution.parallel` defines named parallel buckets, each grouping jobs that may run concurrently.
+
+```yaml
+execution:
+  parallel:
+    - name: 'Nightly Backups'
+      jobs:
+        - 'Nightly Backup'
+        - 'Nightly Cleanup'
+    - name: 'Reports'
+      jobs:
+        - 'Report Export'
+```
+
+Jobs in the same bucket run concurrently with each other. Buckets are independent of each other and of the default sequential jobs, so a job in one bucket can run while jobs in another bucket or sequential jobs are running. Jobs not listed keep the default sequential, single-flight behavior, and sequential batches are still skipped while any job is running. Bucket names must be non-empty and unique. Job entries are matched by job name (case-insensitive) or slug; unknown, blank, empty, or duplicate entries are rejected when the config loads.
+
+Each job keeps its own environment variables and run logs, so parallel jobs cannot overwrite each other's environment. A parallel job can still be running when its next schedule fires; use per-job `timeout` to bound commands if that is a concern.
+
 ## Software
 
 Install common backup and container tools at startup instead of rebuilding the image: `apprise`, `borgbackup`, `docker`, `git`, `podman`, `rclone`, `rdiff-backup`, `restic`, `rsync`, `logrotate`, `sqlite3`, and `kopia`.
@@ -138,7 +162,7 @@ List values take comma-separated entries, e.g. `GC_SERVER_TRUSTED_PROXIES=10.0.0
 
 Every scalar setting supports its `GC_` override whether or not the key exists in the config file. Overrides are validated like the file: an invalid value (such as a malformed CIDR) aborts the start instead of being silently dropped.
 
-Not supported via environment: `jobs`, `job_defaults`, `terminal.allowed_commands`, `healthcheck.start/end/failure`, and `software` — these are complex values and belong in the config file.
+Not supported via environment: `jobs`, `job_defaults`, `execution.parallel`, `terminal.allowed_commands`, `healthcheck.start/end/failure`, and `software` — these are complex values and belong in the config file.
 
 ## Running behind a proxy
 
@@ -222,6 +246,7 @@ Applied on reload:
 - `log_level` — including turning request logging on with `debug`
 - `time_zone` — schedules move to the new zone
 - `jobs` and `job_defaults` — the scheduler is rebuilt; in-flight runs finish first
+- `execution.parallel` — read when a batch starts
 - `delete_runs_after_days`, `healthcheck`, `terminal`
 - `server.cors.allow_origins`, `server.rate_limit`, `server.trusted_proxies`
 - `auth.oidc` — including `enabled`; changing `issuer_url` or `client_id` re-runs discovery on the next login

@@ -80,7 +80,7 @@ See the [package](https://search.nixos.org/packages?query=gocron) and [module op
 ## Features
 
 - **YAML-driven** — define jobs, cron schedules, and environment variables in one file.
-- **Cron scheduling** — standard 5-field cron expressions.
+- **Cron scheduling** — standard 5-field cron expressions, with opt-in parallel buckets.
 - **Per-job environment variables** — each job gets its own env, with `${VAR}` expansion in commands. Job-specific values override defaults with the same key.
 - **Default inheritance** — jobs inherit a default cron, timeout, retries, env vars, and pre/post commands from `job_defaults`.
 - **Web UI** — view jobs, trigger runs, read logs, and use a sandboxed terminal (dark/light mode). The terminal can run commands with the environment of any configured job.

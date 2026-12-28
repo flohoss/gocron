@@ -130,6 +130,21 @@ server:
 #       error: 'Backup failed'
 #     body: '{"foo": "bar"}'
 
+# Execution behavior
+execution:
+  # Each named bucket groups jobs that may run in parallel with each other.
+  # Jobs in the same bucket run concurrently; buckets are independent of each
+  # other and of the default sequential, single-flight behavior.
+  parallel:
+    - name: 'Example Parallel Bucket'
+      jobs:
+        - 'Example Env Expansion'
+        - 'Example Timeout And Retries'
+    - name: 'Example Weekly Bucket'
+      jobs:
+        - 'Example Scheduled Happy Path'
+        - 'Example Continue On Failure'
+
 # Default values applied to all jobs
 job_defaults:
   cron: '0 3 * * 0'
@@ -159,20 +174,24 @@ jobs:
 
     commands:
       - echo "start"
+      - sleep 10
       - date
       - echo "done"
 
   - name: 'Example Continue On Failure'
     # Continues even after a failing command
-    cron: '15 5 * * 0'
+    # Runs parallel with 'Example Scheduled Happy Path' (same schedule + bucket)
+    cron: '0 5 * * 0'
     disable_fail_fast: true
     commands:
       - echo "before fail"
       - false
+      - sleep 10
       - echo "continues"
 
   - name: 'Example Env Expansion'
     # Per-job environment variables with ${VAR} expansion
+    # Shares the '30 5 * * 0' schedule with the parallel bucket job below
     cron: '30 5 * * 0'
 
     envs:
@@ -180,10 +199,13 @@ jobs:
         value: 'default-value'
     commands:
       - echo "value=${TEST_VALUE}"
+      - sleep 10
+      - echo "value=${TEST_VALUE} done"
 
   - name: 'Example Timeout And Retries'
     # Per-command timeout and retry behavior
-    cron: '45 5 * * 0'
+    # Runs parallel with 'Example Env Expansion' (same schedule + bucket)
+    cron: '30 5 * * 0'
 
     # Abort any single command that runs longer than 30s
     timeout: '30s'
@@ -193,6 +215,8 @@ jobs:
 
     commands:
       - echo "timeout and retries configured"
+      - sleep 10
+      - echo "timeout and retries done"
 
   - name: 'Example Manual Long Running'
     # Only runs when triggered manually
