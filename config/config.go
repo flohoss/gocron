@@ -15,7 +15,6 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/flohoss/gocron/internal/validate"
-	"github.com/flohoss/gocron/pkg/expand"
 )
 
 const DefaultConfigFile = "./config/config.yaml"
@@ -214,7 +213,7 @@ func parse(v *viper.Viper) (Config, error) {
 		return Config{}, fmt.Errorf("failed to unmarshal configuration: %w", err)
 	}
 
-	expand.ExpandEnvStrings(&parsed.HealthCheck)
+	expandHealthCheck(&parsed.HealthCheck)
 	parsed.Terminal.Hydrate()
 
 	seenSlugs := make(map[string]string, len(parsed.Jobs))

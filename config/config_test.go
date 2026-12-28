@@ -1470,3 +1470,34 @@ func TestValidateAndLoadConfig_KeepsExplicitZeroRetriesAndTimeout(t *testing.T) 
 		t.Fatalf("expected timeout: 0s from the config file, got %v", got)
 	}
 }
+
+func TestValidateAndLoadConfig_ExpandsHealthcheckEnvStrings(t *testing.T) {
+	t.Setenv("HC_HOST", "status.example.com")
+	t.Setenv("HC_TOKEN", "secret-token")
+	t.Setenv("HC_BODY", "backup")
+	t.Setenv("HC_PARAM", "true")
+
+	v := baseConfig()
+	v.Set("healthcheck.authorization", "Bearer ${HC_TOKEN}")
+	v.Set("healthcheck.start.url", "https://${HC_HOST}/start")
+	v.Set("healthcheck.start.body", `{"job":"${HC_BODY}"}`)
+	v.Set("healthcheck.start.params", map[string]any{"success": "${HC_PARAM}", "count": 3})
+
+	if err := loadTestConfig(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	hc := testStore.Healthcheck()
+	if hc.Authorization != "Bearer secret-token" {
+		t.Fatalf("unexpected authorization: %q", hc.Authorization)
+	}
+	if hc.Start.Url != "https://status.example.com/start" {
+		t.Fatalf("unexpected start url: %q", hc.Start.Url)
+	}
+	if hc.Start.Body != `{"job":"backup"}` {
+		t.Fatalf("unexpected start body: %q", hc.Start.Body)
+	}
+	if hc.Start.Params["success"] != "true" || hc.Start.Params["count"] != 3 {
+		t.Fatalf("unexpected start params: %#v", hc.Start.Params)
+	}
+}
