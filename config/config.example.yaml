@@ -134,7 +134,8 @@ server:
 execution:
   # Each named bucket groups jobs that may run in parallel with each other.
   # Jobs in the same bucket run concurrently; buckets are independent of each
-  # other and of the default sequential, single-flight behavior.
+  # other and of the default sequential, single-flight behavior. A job may
+  # appear in more than one bucket.
   parallel:
     - name: 'Example Parallel Bucket'
       jobs:

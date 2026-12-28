@@ -203,8 +203,8 @@ func (s *Store) IsParallelJob(job *Job) bool {
 	return s.snapshot().IsParallelJob(job)
 }
 
-func (s *Store) BucketForJob(job *Job) string {
-	return s.snapshot().BucketForJob(job)
+func (s *Store) BucketsForJob(job *Job) []string {
+	return s.snapshot().BucketsForJob(job)
 }
 
 func (s *Store) EnvsForJob(job *Job) OrderedEnvs {

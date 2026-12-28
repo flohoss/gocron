@@ -249,7 +249,6 @@ func parse(v *viper.Viper) (Config, error) {
 
 	parallelBuckets := make([]ParallelBucket, 0, len(parsed.Execution.Parallel))
 	seenBuckets := make(map[string]struct{}, len(parsed.Execution.Parallel))
-	seenParallel := make(map[string]struct{}, len(parsed.Execution.Parallel))
 	for bucketIdx, bucket := range parsed.Execution.Parallel {
 		bucketKey := strings.ToLower(strings.TrimSpace(bucket.Name))
 		if _, exists := seenBuckets[bucketKey]; exists {
@@ -263,11 +262,9 @@ func parse(v *viper.Viper) (Config, error) {
 			if job == nil {
 				return Config{}, fmt.Errorf("configuration validation failed: execution.parallel[%d].jobs[%d] %q does not match a configured job", bucketIdx, jobIdx, name)
 			}
-			if _, exists := seenParallel[job.Slug]; exists {
-				return Config{}, fmt.Errorf("configuration validation failed: execution.parallel[%d].jobs[%d] %q is listed in more than one bucket", bucketIdx, jobIdx, name)
+			if !slices.Contains(slugs, job.Slug) {
+				slugs = append(slugs, job.Slug)
 			}
-			seenParallel[job.Slug] = struct{}{}
-			slugs = append(slugs, job.Slug)
 		}
 		parallelBuckets = append(parallelBuckets, ParallelBucket{Name: bucket.Name, Jobs: slugs})
 	}
@@ -376,30 +373,26 @@ func (c Config) AllCrons() map[string][]Job {
 	return cronJobs
 }
 
-func (c Config) parallelBucketForJob(job *Job) (ParallelBucket, bool) {
+func (c Config) IsParallelJob(job *Job) bool {
 	if job == nil {
-		return ParallelBucket{}, false
+		return false
 	}
-	idx := slices.IndexFunc(c.Execution.Parallel, func(bucket ParallelBucket) bool {
+	return slices.ContainsFunc(c.Execution.Parallel, func(bucket ParallelBucket) bool {
 		return slices.Contains(bucket.Jobs, job.Slug)
 	})
-	if idx == -1 {
-		return ParallelBucket{}, false
-	}
-	return c.Execution.Parallel[idx], true
 }
 
-func (c Config) IsParallelJob(job *Job) bool {
-	_, ok := c.parallelBucketForJob(job)
-	return ok
-}
-
-func (c Config) BucketForJob(job *Job) string {
-	bucket, ok := c.parallelBucketForJob(job)
-	if !ok {
-		return ""
+func (c Config) BucketsForJob(job *Job) []string {
+	if job == nil {
+		return nil
 	}
-	return bucket.Name
+	buckets := make([]string, 0, len(c.Execution.Parallel))
+	for _, bucket := range c.Execution.Parallel {
+		if slices.Contains(bucket.Jobs, job.Slug) {
+			buckets = append(buckets, bucket.Name)
+		}
+	}
+	return buckets
 }
 
 type OrderedEnvs struct {

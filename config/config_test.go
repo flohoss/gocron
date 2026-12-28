@@ -1074,7 +1074,7 @@ func TestValidateAndLoadConfig_RejectsEmptyParallelBucket(t *testing.T) {
 	}
 }
 
-func TestValidateAndLoadConfig_RejectsDuplicateParallelJobAcrossBuckets(t *testing.T) {
+func TestValidateAndLoadConfig_AllowsJobInMultipleParallelBuckets(t *testing.T) {
 	v := baseConfig()
 	v.Set("jobs", []map[string]any{
 		{"name": "Nightly Backup", "commands": []string{"echo one"}},
@@ -1084,12 +1084,48 @@ func TestValidateAndLoadConfig_RejectsDuplicateParallelJobAcrossBuckets(t *testi
 		{"name": "Cleanup", "jobs": []string{"nightly-backup"}},
 	})
 
-	err := loadTestConfig(v)
-	if err == nil {
-		t.Fatal("expected a job listed in two buckets to be rejected")
+	if err := loadTestConfig(v); err != nil {
+		t.Fatalf("expected a job listed in two buckets to be allowed, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "more than one bucket") {
-		t.Fatalf("unexpected error: %v", err)
+
+	job := testStore.JobByName("nightly-backup")
+	buckets := testStore.BucketsForJob(job)
+	want := []string{"Backups", "Cleanup"}
+	if !reflect.DeepEqual(buckets, want) {
+		t.Fatalf("unexpected buckets for job: got %v want %v", buckets, want)
+	}
+}
+
+func TestValidateAndLoadConfig_DeduplicatesMatchingJobWithinBucket(t *testing.T) {
+	v := baseConfig()
+	v.Set("jobs", []map[string]any{
+		{"name": "Nightly Backup", "commands": []string{"echo one"}},
+	})
+	v.Set("execution.parallel", []map[string]any{
+		{"name": "Backups", "jobs": []string{"Nightly Backup", "nightly-backup"}},
+	})
+
+	if err := loadTestConfig(v); err != nil {
+		t.Fatalf("expected duplicate match within a bucket to load, got: %v", err)
+	}
+
+	parallel := testStore.snapshot().Execution.Parallel
+	want := []ParallelBucket{{Name: "Backups", Jobs: []string{"nightly-backup"}}}
+	if !reflect.DeepEqual(parallel, want) {
+		t.Fatalf("unexpected parallel buckets: got %v want %v", parallel, want)
+	}
+}
+
+func TestBucketsForJob_ReturnsEmptyWhenJobUnassigned(t *testing.T) {
+	setConfigForTest(t, Config{
+		Jobs: []Job{{Name: "manual-only", Slug: "manual-only"}},
+	})
+
+	if buckets := testStore.BucketsForJob(&Job{Name: "manual-only", Slug: "manual-only"}); len(buckets) != 0 {
+		t.Fatalf("expected no buckets for unassigned job, got %v", buckets)
+	}
+	if buckets := testStore.BucketsForJob(nil); len(buckets) != 0 {
+		t.Fatalf("expected no buckets for nil job, got %v", buckets)
 	}
 }
 

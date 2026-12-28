@@ -132,7 +132,7 @@ execution:
         - 'Report Export'
 ```
 
-Jobs in the same bucket run concurrently with each other. Buckets are independent of each other and of the default sequential jobs, so a job in one bucket can run while jobs in another bucket or sequential jobs are running. Jobs not listed keep the default sequential, single-flight behavior, and sequential batches are still skipped while any job is running. Bucket names must be non-empty and unique. Job entries are matched by job name (case-insensitive) or slug; unknown, blank, empty, or duplicate entries are rejected when the config loads.
+Jobs in the same bucket run concurrently with each other. Buckets are independent of each other and of the default sequential jobs, so a job in one bucket can run while jobs in another bucket or sequential jobs are running. A job may be listed in more than one bucket; it only needs to be parallel, and its bucket memberships are shown in the UI. Jobs not listed keep the default sequential, single-flight behavior, and sequential batches are still skipped while any job is running. Bucket names must be non-empty and unique. Job entries are matched by job name (case-insensitive) or slug; unknown, blank, empty, or duplicate-within-a-bucket entries are rejected when the config loads.
 
 Each job keeps its own environment variables and run logs, so parallel jobs cannot overwrite each other's environment. A parallel job can still be running when its next schedule fires; use per-job `timeout` to bound commands if that is a concern.
 

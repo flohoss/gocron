@@ -49,8 +49,8 @@ func generateUniqueTimestamp() int64 {
 
 type JobView struct {
 	config.Job
-	Bucket string    `json:"bucket,omitempty"`
-	Runs   []RunView `json:"runs"`
+	Buckets []string  `json:"buckets,omitempty"`
+	Runs    []RunView `json:"runs"`
 }
 
 type RunView struct {
@@ -413,7 +413,7 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 			Cron:        js.cfg.CronForJob(&job),
 			DisableCron: job.DisableCron,
 			Disabled:    job.Disabled,
-			Bucket:      js.cfg.BucketForJob(&job),
+			Buckets:     js.cfg.BucketsForJob(&job),
 			Runs:        runsByJob[job.Name],
 		})
 	}
