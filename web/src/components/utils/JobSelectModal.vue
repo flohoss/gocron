@@ -19,9 +19,11 @@ function isBucketChecked(bucket: JobBucket): boolean {
   return bucket.jobs.length > 0 && bucket.jobs.every((name) => checked.value.includes(name));
 }
 
-function toggleBucket(bucket: JobBucket) {
-  const enabled = !isBucketChecked(bucket);
-  const changes: JobCheckChange[] = bucket.jobs.filter((name) => checked.value.includes(name) !== enabled).map((name) => ({ name, enabled }));
+function selectBucket(bucket: JobBucket) {
+  const bucketJobs = new Set(bucket.jobs);
+  const changes: JobCheckChange[] = [...jobs.value.keys()]
+    .filter((name) => checked.value.includes(name) !== bucketJobs.has(name))
+    .map((name) => ({ name, enabled: bucketJobs.has(name) }));
   return commitStates(changes);
 }
 
@@ -63,12 +65,12 @@ function changeAction(action: JobAction) {
           <template v-for="bucket in filteredBuckets" :key="bucket.name">
             |
             <button
-              :title="isBucketChecked(bucket) ? 'Disable all jobs in this bucket' : 'Enable all jobs in this bucket'"
+              title="Enable only jobs in this bucket"
               :data-bucket-checked="isBucketChecked(bucket)"
               data-test-id="bucket-toggle"
               :data-test-bucket="bucket.name"
               class="link link-hover hover:text-primary"
-              @click="toggleBucket(bucket)"
+              @click="selectBucket(bucket)"
             >
               {{ bucket.name }}
             </button>
