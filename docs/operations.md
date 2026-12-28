@@ -4,16 +4,17 @@ Because GoCron executes shell commands on a schedule, it's important to understa
 
 ## Concurrency and overlapping runs
 
-GoCron is **single-flight by default**: while a sequential job is running, another sequential job does not start, and a scheduled batch that arrives while it is active is **skipped**, not queued.
+GoCron runs jobs sequentially by default. When a run starts while another run is active, GoCron **skips** it instead of queuing it.
 
-Jobs in named `execution.parallel` buckets opt out of that restriction:
+`execution.parallel` groups jobs into named buckets:
 
-- Jobs within the same bucket run concurrently when triggered in the same schedule batch.
-- Jobs in different buckets are independent, and may start while other buckets or sequential jobs are running.
-- Their schedules may overlap.
-- They still block sequential jobs: a sequential batch that arrives while any job (including a parallel one) is running is skipped.
+- Buckets run one after another in the order listed under `execution.parallel`.
+- Jobs within the same bucket run concurrently.
+- After all bucket groups, non-bucket jobs run sequentially.
+- A job listed in more than one bucket runs once per run, in its first configured bucket.
+- A run triggered while another run is active is skipped, not queued.
 
-Jobs not listed remain part of normal batches and execute sequentially. Each job keeps its own environment variables and run logs — each job's variables are passed directly to its own commands — so parallel runs cannot overwrite each other's environment. The run button in the UI remains disabled while any run is active; trigger overlapping runs from cron schedules.
+Each job keeps its own environment variables and run logs — each job's variables are passed directly to its own commands — so parallel runs cannot overwrite each other's environment.
 
 ## Missed schedules
 
@@ -52,7 +53,7 @@ If the container is killed hard (`SIGKILL`, OOM, power loss), the graceful path 
 
 ## Failure notifications
 
-Configure the `healthcheck` section to send HTTP callbacks around each batch of jobs: a `start` ping before the run, a `failure` ping for every failed command, and an `end` ping only when the whole batch succeeded. A single job triggered from the UI or API is pinged the same way, so one failed job can never be followed by a success callback. Each phase supports a URL, query params, and a JSON body. This is designed for [Gatus external endpoints with heartbeat](https://gatus.io/docs/monitoring-push-based) — Gatus marks the endpoint unhealthy if it stops receiving pings, and each ping's `success` param feeds its failure counters, so you're alerted both when a job fails and when it doesn't run at all.
+Configure the `healthcheck` section to send HTTP callbacks around each run: a `start` ping before the run, a `failure` ping for every failed command, and an `end` ping only when the whole run succeeded. A single job triggered from the UI or API is pinged the same way, so one failed job can never be followed by a success callback. Each phase supports a URL, query params, and a JSON body. This is designed for [Gatus external endpoints with heartbeat](https://gatus.io/docs/monitoring-push-based) — Gatus marks the endpoint unhealthy if it stops receiving pings, and each ping's `success` param feeds its failure counters, so you're alerted both when a job fails and when it doesn't run at all.
 
 ```yaml
 healthcheck:

@@ -133,9 +133,10 @@ server:
 # Execution behavior
 execution:
   # Each named bucket groups jobs that may run in parallel with each other.
-  # Jobs in the same bucket run concurrently; buckets are independent of each
-  # other and of the default sequential, single-flight behavior. A job may
-  # appear in more than one bucket.
+  # Jobs in the same bucket run concurrently; buckets run one after another.
+  # A job may appear in more than one bucket and executes once per run in its
+  # first bucket. Every bucket needs at least one job. A run triggered while
+  # another run is active is skipped.
   parallel:
     - name: 'Example Parallel Bucket'
       jobs:

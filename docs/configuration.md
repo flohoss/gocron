@@ -130,11 +130,39 @@ execution:
     - name: 'Reports'
       jobs:
         - 'Report Export'
+        - 'Nightly Cleanup'
+
+jobs:
+  - name: 'Nightly Backup'
+    commands:
+      - backup.sh
+  - name: 'Nightly Cleanup'
+    commands:
+      - cleanup.sh
+  - name: 'Report Export'
+    commands:
+      - report.sh
+  - name: 'Health Ping'
+    commands:
+      - ping.sh
 ```
 
-Jobs in the same bucket run concurrently with each other. Buckets are independent of each other and of the default sequential jobs, so a job in one bucket can run while jobs in another bucket or sequential jobs are running. A job may be listed in more than one bucket; it only needs to be parallel, and its bucket memberships are shown in the UI. Jobs not listed keep the default sequential, single-flight behavior, and sequential batches are still skipped while any job is running. Bucket names must be non-empty and unique. Job entries are matched by job name (case-insensitive) or slug; unknown, blank, empty, or duplicate-within-a-bucket entries are rejected when the config loads.
+| Job             | Nightly Backups | Reports | Sequential | How it runs in one run                                   |
+| --------------- | --------------- | ------- | ---------- | -------------------------------------------------------- |
+| Nightly Backup  | ✓               | —       | —          | In `Nightly Backups`, alongside `Nightly Cleanup`.       |
+| Nightly Cleanup | ✓               | ✓       | —          | Once, in its first configured bucket, `Nightly Backups`. |
+| Report Export   | —               | ✓       | —          | In `Reports`, after `Nightly Backups` finishes.          |
+| Health Ping     | —               | —       | ✓          | Sequential, after all bucket groups.                     |
 
-Each job keeps its own environment variables and run logs, so parallel jobs cannot overwrite each other's environment. A parallel job can still be running when its next schedule fires; use per-job `timeout` to bound commands if that is a concern.
+Run order when all four jobs are selected:
+
+1. `Nightly Backups`: `Nightly Backup` and `Nightly Cleanup` run concurrently.
+2. `Reports`: `Report Export` runs after `Nightly Backups` finishes; `Nightly Cleanup` does not run again.
+3. Sequential: `Health Ping` runs after `Reports` finishes.
+
+Bucket groups run in the order listed under `execution.parallel`. Jobs in the same bucket run concurrently with each other. Buckets run sequentially, one after another, and never overlap each other or sequential jobs. A run triggered while another run is active is skipped, not queued, same as sequential jobs. A job may be listed in more than one bucket; its bucket memberships are shown in the UI, and it executes once per run in its first configured bucket. Jobs not listed run sequentially. Bucket names must be non-empty and unique, and each bucket must list at least one job. Job entries are matched by job name (case-insensitive) or slug; unknown, blank, or empty entries are rejected when the config loads, and duplicate matches within a bucket are deduplicated.
+
+Each job keeps its own environment variables and run logs, so parallel jobs cannot overwrite each other's environment. Use per-job `timeout` to bound commands.
 
 ## Software
 
@@ -246,7 +274,7 @@ Applied on reload:
 - `log_level` — including turning request logging on with `debug`
 - `time_zone` — schedules move to the new zone
 - `jobs` and `job_defaults` — the scheduler is rebuilt; in-flight runs finish first
-- `execution.parallel` — read when a batch starts
+- `execution.parallel` — read when a run starts
 - `delete_runs_after_days`, `healthcheck`, `terminal`
 - `server.cors.allow_origins`, `server.rate_limit`, `server.trusted_proxies`
 - `auth.oidc` — including `enabled`; changing `issuer_url` or `client_id` re-runs discovery on the next login
