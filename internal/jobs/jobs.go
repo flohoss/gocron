@@ -142,10 +142,23 @@ func (js *JobService) setupJobs() {
 	js.deleteOrphanedRuns()
 }
 
+type runStore interface {
+	IsIdle(context.Context) (int64, error)
+	CreateRun(context.Context, sqlc.CreateRunParams) (sqlc.Run, error)
+	UpdateRun(context.Context, sqlc.UpdateRunParams) (sqlc.Run, error)
+	CreateLog(context.Context, sqlc.CreateLogParams) (sqlc.Log, error)
+	ListLogsByRunIDs(context.Context, []int64) ([]sqlc.ListLogsByRunIDsRow, error)
+	GetRuns(context.Context, sqlc.GetRunsParams) ([]sqlc.Run, error)
+	GetThreeRunsPerJobName(context.Context) ([]sqlc.GetThreeRunsPerJobNameRow, error)
+	DeleteOldRuns(context.Context, int64) error
+	DeleteObsoleteRuns(context.Context, []string) error
+	StopRunning(context.Context) error
+}
+
 type JobService struct {
 	cfg        *config.Store
 	DB         *sql.DB
-	Queries    *sqlc.Queries
+	Queries    runStore
 	Scheduler  *scheduler.Scheduler
 	Events     *events.Event
 	jobCtx     context.Context
