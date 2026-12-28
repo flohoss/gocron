@@ -38,30 +38,25 @@ async function toggleJob(event: Event, id: string) {
   });
 }
 
-async function changeAction(action: 'disable_all' | 'enable_all' | 'enable_scheduled' | 'enable_non_scheduled') {
+type JobAction = 'disable_all' | 'enable_all' | 'enable_scheduled' | 'enable_non_scheduled';
+
+function selectedJobs(action: JobAction): string[] {
+  switch (action) {
+    case 'disable_all':
+      return [];
+    case 'enable_all':
+      return [...jobs.value.keys()];
+    case 'enable_scheduled':
+      return [...jobs.value.values()].filter((job) => !job.disable_cron).map((job) => job.name);
+    case 'enable_non_scheduled':
+      return [...jobs.value.values()].filter((job) => job.disable_cron).map((job) => job.name);
+  }
+}
+
+async function changeAction(action: JobAction) {
   await withMinLoading(async () => {
     await putJob({ query: { action: action } });
-    checked.value = [...jobs.value.keys()];
-    switch (action) {
-      case 'disable_all':
-        checked.value = [];
-        break;
-      case 'enable_all':
-        checked.value = [...jobs.value.keys()];
-        break;
-      case 'enable_scheduled':
-        checked.value = [];
-        for (const job of jobs.value.values()) {
-          if (!job.disable_cron) checked.value.push(job.name);
-        }
-        break;
-      case 'enable_non_scheduled':
-        checked.value = [];
-        for (const job of jobs.value.values()) {
-          if (job.disable_cron) checked.value.push(job.name);
-        }
-        break;
-    }
+    checked.value = selectedJobs(action);
   });
 }
 </script>
