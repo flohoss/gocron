@@ -373,13 +373,8 @@ func (c Config) AllCrons() map[string][]Job {
 	return cronJobs
 }
 
-func (c Config) IsParallelJob(job *Job) bool {
-	if job == nil {
-		return false
-	}
-	return slices.ContainsFunc(c.Execution.Parallel, func(bucket ParallelBucket) bool {
-		return slices.Contains(bucket.Jobs, job.Slug)
-	})
+func (c Config) ParallelBuckets() []ParallelBucket {
+	return slices.Clone(c.Execution.Parallel)
 }
 
 func (c Config) BucketsForJob(job *Job) []string {

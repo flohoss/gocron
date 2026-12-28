@@ -435,7 +435,7 @@ func TestExecuteJobs_ParallelKeepsJobEnvironmentsIsolated(t *testing.T) {
 	}
 }
 
-func TestExecuteJobs_ParallelBucketsAreIndependent(t *testing.T) {
+func TestExecuteJobs_SkipsBucketWhenAnotherBucketIsActive(t *testing.T) {
 	queries, _ := setupTestDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -480,12 +480,314 @@ func TestExecuteJobs_ParallelBucketsAreIndependent(t *testing.T) {
 	if _, err := js.ExecuteJobs([]config.Job{
 		{Name: "bucket b one", Slug: "bucket-b-one", Commands: []string{"echo bucket-b-one"}},
 		{Name: "bucket b two", Slug: "bucket-b-two", Commands: []string{"echo bucket-b-two"}},
-	}); err != nil {
-		t.Fatalf("expected a separate bucket to run independently, got %v", err)
+	}); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("expected the second bucket to be skipped, got %v", err)
 	}
 
+	select {
+	case err := <-firstDone:
+		if err != nil {
+			t.Fatalf("unexpected error from first bucket: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first bucket did not finish")
+	}
+}
+
+func TestExecuteJobs_ParallelBucketsInSameBatchRunSequentially(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(
+		t,
+		config.HealthCheck{},
+		[]config.ParallelBucket{
+			{Name: "A", Jobs: []string{"bucket-a-one"}},
+			{Name: "B", Jobs: []string{"bucket-b-one"}},
+		},
+	)
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	dir := t.TempDir()
+	aDone := filepath.Join(dir, "a-done")
+	bStarted := filepath.Join(dir, "b-started")
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{Name: "bucket b one", Slug: "bucket-b-one", Commands: []string{fmt.Sprintf("test -f %q && touch %q", aDone, bStarted)}},
+		{Name: "bucket a one", Slug: "bucket-a-one", Commands: []string{fmt.Sprintf("sleep 0.2; touch %q", aDone)}},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected bucket B to start after bucket A finished")
+	}
+	if _, err := os.Stat(bStarted); err != nil {
+		t.Fatalf("expected bucket B marker: %v", err)
+	}
+}
+
+func TestExecuteJobs_DocumentedBucketMatrix(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{
+		{Name: "Nightly Backups", Jobs: []string{"Nightly Backup", "Nightly Cleanup"}},
+		{Name: "Reports", Jobs: []string{"Report Export", "Nightly Cleanup"}},
+	})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	dir := t.TempDir()
+	cleanupStarted := filepath.Join(dir, "cleanup-started")
+	cleanupDone := filepath.Join(dir, "cleanup-done")
+	backupDone := filepath.Join(dir, "backup-done")
+	reportDone := filepath.Join(dir, "report-done")
+	timeout := 3 * time.Second
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "Health Ping",
+			Slug:     "health-ping",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("test -f %q", reportDone)},
+		},
+		{
+			Name:     "Report Export",
+			Slug:     "report-export",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("test -f %q && test -f %q && touch %q", backupDone, cleanupDone, reportDone)},
+		},
+		{
+			Name:     "Nightly Cleanup",
+			Slug:     "nightly-cleanup",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("touch %q; sleep 0.1; touch %q", cleanupStarted, cleanupDone)},
+		},
+		{
+			Name:     "Nightly Backup",
+			Slug:     "nightly-backup",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done; touch %q", cleanupStarted, backupDone)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected the documented batch order to succeed")
+	}
+
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "nightly-cleanup", Limit: 5})
+	if err != nil {
+		t.Fatalf("GetRuns: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("expected Nightly Cleanup to run once, got %d runs", len(runs))
+	}
+}
+
+func TestExecuteJobs_SkipsBucketWhenSequentialBatchIsActive(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{{Name: "A", Jobs: []string{"bucket-a-one"}}})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	started := filepath.Join(t.TempDir(), "started")
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := js.ExecuteJobs([]config.Job{
+			{Name: "sequential", Slug: "sequential", Commands: []string{fmt.Sprintf("touch %q; sleep 0.4", started)}},
+		})
+		firstDone <- err
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sequential batch did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if _, err := js.ExecuteJobs([]config.Job{{Name: "bucket a one", Slug: "bucket-a-one", Commands: []string{"echo bucket"}}}); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("expected bucket to be skipped while sequential batch runs, got %v", err)
+	}
 	if err := <-firstDone; err != nil {
-		t.Fatalf("unexpected error from first bucket: %v", err)
+		t.Fatalf("unexpected error from sequential batch: %v", err)
+	}
+}
+
+func TestExecuteJobs_JobInMultipleBucketsRunsOnceInFirstBucket(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(
+		t,
+		config.HealthCheck{},
+		[]config.ParallelBucket{
+			{Name: "A", Jobs: []string{"shared-job", "bucket-a-one"}},
+			{Name: "B", Jobs: []string{"shared-job", "bucket-b-one"}},
+		},
+	)
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	// Bucket A's job waits for the shared job's marker, so the shared job must
+	// run concurrently in bucket A rather than later in bucket B.
+	sharedMarker := filepath.Join(t.TempDir(), "shared")
+	timeout := 2 * time.Second
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "shared job",
+			Slug:     "shared-job",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("touch %q", sharedMarker)},
+		},
+		{
+			Name:     "bucket a one",
+			Slug:     "bucket-a-one",
+			Timeout:  &timeout,
+			Commands: []string{fmt.Sprintf("while [ ! -f %q ]; do sleep 0.05; done", sharedMarker)},
+		},
+		{
+			Name:     "bucket b one",
+			Slug:     "bucket-b-one",
+			Timeout:  &timeout,
+			Commands: []string{"echo bucket-b-one"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected both buckets to succeed")
+	}
+
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "shared-job", Limit: 5})
+	if err != nil {
+		t.Fatalf("GetRuns: %v", err)
+	}
+	if len(runs) != 1 {
+		t.Fatalf("expected the shared job to run once, got %d runs", len(runs))
+	}
+	if got := len(js.cfg.BucketsForJob(cfg.JobByName("shared-job"))); got != 2 {
+		t.Fatalf("expected shared job to be listed in both buckets, got %d", got)
+	}
+}
+
+func TestExecuteJobs_RunsBucketGroupsBeforeSequentialJobs(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{
+		{Name: "A", Jobs: []string{"bucket-a-one"}},
+	})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	bucketMarker := filepath.Join(t.TempDir(), "bucket")
+	succeeded, err := js.ExecuteJobs([]config.Job{
+		{
+			Name:     "sequential first",
+			Slug:     "sequential-job",
+			Commands: []string{fmt.Sprintf("test -f %q", bucketMarker)},
+		},
+		{
+			Name:     "bucket a one",
+			Slug:     "bucket-a-one",
+			Commands: []string{fmt.Sprintf("sleep 0.2; touch %q", bucketMarker)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !succeeded {
+		t.Fatal("expected bucket group to run before sequential jobs regardless of job order")
+	}
+}
+
+func TestExecuteJobs_SkipsSequentialBatchWhenBucketIsActive(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{{Name: "A", Jobs: []string{"bucket-a-one"}}})
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	started := filepath.Join(t.TempDir(), "started")
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := js.ExecuteJobs([]config.Job{
+			{Name: "bucket a one", Slug: "bucket-a-one", Commands: []string{fmt.Sprintf("touch %q; sleep 0.4", started)}},
+		})
+		firstDone <- err
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("bucket batch did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if _, err := js.ExecuteJobs([]config.Job{{Name: "sequential", Slug: "sequential", Commands: []string{"echo sequential"}}}); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("expected sequential batch to be skipped while bucket runs, got %v", err)
+	}
+	if err := <-firstDone; err != nil {
+		t.Fatalf("unexpected error from bucket batch: %v", err)
+	}
+
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "sequential", Limit: 1})
+	if err != nil {
+		t.Fatalf("GetRuns: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("expected the skipped sequential batch to have no runs, got %+v", runs)
 	}
 }
 

@@ -222,35 +222,18 @@ func (js *JobService) deleteOrphanedRuns() {
 }
 
 func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
-	parallelJobs := make([]*config.Job, 0, len(jobs))
-	sequentialJobs := make([]*config.Job, 0, len(jobs))
-	for i := range jobs {
-		if js.cfg.IsParallelJob(&jobs[i]) {
-			parallelJobs = append(parallelJobs, &jobs[i])
-		} else {
-			sequentialJobs = append(sequentialJobs, &jobs[i])
-		}
+	bucketGroups, sequentialJobs := js.groupJobs(jobs)
+	if err := js.beginBatch(); err != nil {
+		return false, err
 	}
-
-	js.jobMu.Lock()
-	if len(sequentialJobs) > 0 && (js.activeBatches > 0 || !js.IsIdle()) {
-		js.jobMu.Unlock()
-		return false, ErrRunActive
-	}
-	js.activeBatches++
-	js.jobMu.Unlock()
-	defer func() {
-		js.jobMu.Lock()
-		js.activeBatches--
-		js.jobMu.Unlock()
-		js.sendRunState()
-	}()
-	js.sendRunState()
+	defer js.endBatch()
 
 	healthcheck.SendStart(js.cfg.Healthcheck())
 	succeeded := true
-	if len(parallelJobs) > 0 && !js.runJobsConcurrently(parallelJobs) {
-		succeeded = false
+	for _, group := range bucketGroups {
+		if !js.runJobsConcurrently(group) {
+			succeeded = false
+		}
 	}
 	for _, job := range sequentialJobs {
 		if !js.runJob(job) {
@@ -261,6 +244,56 @@ func (js *JobService) ExecuteJobs(jobs []config.Job) (bool, error) {
 		healthcheck.SendEnd(js.cfg.Healthcheck())
 	}
 	return succeeded, nil
+}
+
+func (js *JobService) groupJobs(jobs []config.Job) ([][]*config.Job, []*config.Job) {
+	buckets := js.cfg.ParallelBuckets()
+	groupIndex := make(map[string]int, len(buckets))
+	for idx, bucket := range buckets {
+		for _, slug := range bucket.Jobs {
+			if _, exists := groupIndex[slug]; !exists {
+				groupIndex[slug] = idx
+			}
+		}
+	}
+
+	grouped := make([][]*config.Job, len(buckets))
+	sequentialJobs := make([]*config.Job, 0, len(jobs))
+	for i := range jobs {
+		idx, ok := groupIndex[jobs[i].Slug]
+		if !ok {
+			sequentialJobs = append(sequentialJobs, &jobs[i])
+			continue
+		}
+		grouped[idx] = append(grouped[idx], &jobs[i])
+	}
+
+	groups := make([][]*config.Job, 0, len(buckets))
+	for _, group := range grouped {
+		if len(group) > 0 {
+			groups = append(groups, group)
+		}
+	}
+	return groups, sequentialJobs
+}
+
+func (js *JobService) beginBatch() error {
+	js.jobMu.Lock()
+	if js.activeBatches > 0 || !js.IsIdle() {
+		js.jobMu.Unlock()
+		return ErrRunActive
+	}
+	js.activeBatches++
+	js.jobMu.Unlock()
+	js.sendRunState()
+	return nil
+}
+
+func (js *JobService) endBatch() {
+	js.jobMu.Lock()
+	js.activeBatches--
+	js.jobMu.Unlock()
+	js.sendRunState()
 }
 
 func (js *JobService) runJobsConcurrently(jobs []*config.Job) bool {

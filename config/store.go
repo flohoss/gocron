@@ -199,8 +199,8 @@ func (s *Store) JobByName(name string) *Job {
 	return s.snapshot().JobByName(name)
 }
 
-func (s *Store) IsParallelJob(job *Job) bool {
-	return s.snapshot().IsParallelJob(job)
+func (s *Store) ParallelBuckets() []ParallelBucket {
+	return s.snapshot().ParallelBuckets()
 }
 
 func (s *Store) BucketsForJob(job *Job) []string {
