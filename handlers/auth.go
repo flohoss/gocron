@@ -30,11 +30,11 @@ func requireSession(api huma.API, authService *auth.Auth) func(huma.Context, fun
 }
 
 type AuthHandler struct {
-	Auth *auth.Auth
+	auth *auth.Auth
 }
 
 func NewAuthHandler(authService *auth.Auth) *AuthHandler {
-	return &AuthHandler{Auth: authService}
+	return &AuthHandler{auth: authService}
 }
 
 func (ah *AuthHandler) Register(api huma.API) {
@@ -84,11 +84,11 @@ type currentUserResponse struct {
 }
 
 func (ah *AuthHandler) loginHandler(c *echo.Context) error {
-	if !ah.Auth.Enabled() {
+	if !ah.auth.Enabled() {
 		return echo.NewHTTPError(http.StatusNotFound, "Not found")
 	}
 
-	if err := ah.Auth.StartLogin(c, c.QueryParam("redirect")); err != nil {
+	if err := ah.auth.StartLogin(c, c.QueryParam("redirect")); err != nil {
 		slog.Error("Failed to start login", "error", err)
 
 		return c.Redirect(http.StatusFound, auth.LoginPageURL(auth.ClassifyLoginError(err)))
@@ -98,11 +98,11 @@ func (ah *AuthHandler) loginHandler(c *echo.Context) error {
 }
 
 func (ah *AuthHandler) callbackHandler(c *echo.Context) error {
-	if !ah.Auth.Enabled() {
+	if !ah.auth.Enabled() {
 		return echo.NewHTTPError(http.StatusNotFound, "Not found")
 	}
 
-	result, failure := ah.Auth.HandleCallback(c)
+	result, failure := ah.auth.HandleCallback(c)
 	if failure != nil {
 		auth.LogFailure(failure)
 
@@ -115,16 +115,16 @@ func (ah *AuthHandler) callbackHandler(c *echo.Context) error {
 }
 
 func (ah *AuthHandler) logoutHandler(ctx context.Context, _ *struct{}) (*logoutResponse, error) {
-	ah.Auth.ClearSession(echoContextFrom(ctx))
+	ah.auth.ClearSession(echoContextFrom(ctx))
 
 	return &logoutResponse{Body: logoutBody{Redirect: "/"}}, nil
 }
 
 func (ah *AuthHandler) meHandler(ctx context.Context, _ *struct{}) (*currentUserResponse, error) {
-	enabled := ah.Auth.Enabled()
+	enabled := ah.auth.Enabled()
 	authenticated := false
 	if enabled {
-		_, err := ah.Auth.Authenticate(echoContextFrom(ctx))
+		_, err := ah.auth.Authenticate(echoContextFrom(ctx))
 		authenticated = err == nil
 	}
 

@@ -44,8 +44,8 @@ func setupRouter(t *testing.T, opts auth.Options) (*echo.Echo, *auth.Auth) {
 		t.Fatalf("failed to create auth: %v", err)
 	}
 
-	jh := &JobHandler{JobService: &stubJobService{}}
-	ch := &CommandHandler{CommandsService: &stubCommandsService{}}
+	jh := NewJobHandler(&stubJobService{})
+	ch := NewCommandHandler(&stubCommandsService{})
 	ah := NewAuthHandler(authService)
 
 	return NewRouter(cfg, authService, func(c *echo.Context) error { return c.NoContent(http.StatusOK) }, jh, ch, ah), authService

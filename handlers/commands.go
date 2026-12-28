@@ -16,12 +16,12 @@ type CommandsService interface {
 
 func NewCommandHandler(cs CommandsService) *CommandHandler {
 	return &CommandHandler{
-		CommandsService: cs,
+		commands: cs,
 	}
 }
 
 type CommandHandler struct {
-	CommandsService CommandsService
+	commands CommandsService
 }
 
 func (ch *CommandHandler) executeCommandOperation() huma.Operation {
@@ -42,7 +42,7 @@ func (ch *CommandHandler) executeCommandHandler(ctx context.Context, input *stru
 	}]
 }) (*struct{}, error) {
 	command := input.RawBody.Data()
-	if err := ch.CommandsService.ExecuteCommand(command.Command, command.JobSlug); err != nil {
+	if err := ch.commands.ExecuteCommand(command.Command, command.JobSlug); err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error400BadRequest("Job not found")
 		}

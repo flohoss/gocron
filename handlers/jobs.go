@@ -20,12 +20,12 @@ type JobService interface {
 
 func NewJobHandler(js JobService) *JobHandler {
 	return &JobHandler{
-		JobService: js,
+		jobs: js,
 	}
 }
 
 type JobHandler struct {
-	JobService JobService
+	jobs JobService
 }
 
 func (jh *JobHandler) listJobsOperation() huma.Operation {
@@ -44,7 +44,7 @@ type Jobs struct {
 }
 
 func (jh *JobHandler) listJobsHandler(ctx context.Context, input *struct{}) (*Jobs, error) {
-	jobViews, err := jh.JobService.ListJobs()
+	jobViews, err := jh.jobs.ListJobs()
 	if err != nil {
 		return nil, huma.Error503ServiceUnavailable("Could not load jobs")
 	}
@@ -70,7 +70,7 @@ func (jh *JobHandler) listRunsHandler(ctx context.Context, input *struct {
 	Name  string `path:"job_name" minLength:"1" maxLength:"255" doc:"job name"`
 	Limit int64  `query:"limit" default:"5" doc:"number of runs to return"`
 }) (*Runs, error) {
-	runViews, err := jh.JobService.ListRuns(input.Name, input.Limit)
+	runViews, err := jh.jobs.ListRuns(input.Name, input.Limit)
 	if err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
@@ -92,7 +92,7 @@ func (jh *JobHandler) executeJobsOperation() huma.Operation {
 }
 
 func (jh *JobHandler) executeJobsHandler(ctx context.Context, input *struct{}) (*struct{}, error) {
-	if _, err := jh.JobService.RunAllJobs(); err != nil {
+	if _, err := jh.jobs.RunAllJobs(); err != nil {
 		return nil, huma.Error409Conflict(err.Error())
 	}
 	return nil, nil
@@ -112,7 +112,7 @@ func (jh *JobHandler) executeJobOperation() huma.Operation {
 func (jh *JobHandler) executeJobHandler(ctx context.Context, input *struct {
 	Name string `path:"name" maxLength:"255" doc:"job name"`
 }) (*struct{}, error) {
-	if err := jh.JobService.StartJob(input.Name); err != nil {
+	if err := jh.jobs.StartJob(input.Name); err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
 		}
@@ -136,7 +136,7 @@ func (jh *JobHandler) changeJobHandler(ctx context.Context, input *struct {
 	Name   string      `query:"name" maxLength:"255" doc:"job name"`
 	Action jobs.Action `query:"action" enum:"toggle,disable_all,enable_all,enable_scheduled,enable_non_scheduled" doc:"action to perform"`
 }) (*struct{}, error) {
-	if err := jh.JobService.ChangeJob(input.Action, input.Name); err != nil {
+	if err := jh.jobs.ChangeJob(input.Action, input.Name); err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")
 		}

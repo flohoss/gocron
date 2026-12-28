@@ -43,15 +43,6 @@ func loadCommandTestConfig(t *testing.T, store *config.Store) {
 	})
 }
 
-func TestNewCommandHandler_AssignsService(t *testing.T) {
-	mock := &mockCommandsService{}
-	h := NewCommandHandler(mock)
-
-	if h.CommandsService != mock {
-		t.Fatal("expected command service to be assigned")
-	}
-}
-
 func TestExecuteCommandOperation_HasExpectedMetadata(t *testing.T) {
 	h := &CommandHandler{}
 	op := h.executeCommandOperation()
@@ -70,7 +61,7 @@ func TestExecuteCommandOperation_HasExpectedMetadata(t *testing.T) {
 func commandTestAPI(t *testing.T, mock *mockCommandsService) humatest.TestAPI {
 	t.Helper()
 	_, api := humatest.New(t)
-	h := &CommandHandler{CommandsService: mock}
+	h := NewCommandHandler(mock)
 	huma.Register(api, h.executeCommandOperation(), h.executeCommandHandler)
 	return api
 }
