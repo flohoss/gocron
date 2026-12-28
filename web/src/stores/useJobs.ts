@@ -53,12 +53,13 @@ export const useJobs = createGlobalState(() => {
   const buckets = computed<JobBucket[]>(() => {
     const grouped = new Map<string, string[]>();
     for (const job of jobs.value.values()) {
-      if (!job.bucket) continue;
-      const names = grouped.get(job.bucket);
-      if (names) {
-        names.push(job.name);
-      } else {
-        grouped.set(job.bucket, [job.name]);
+      for (const bucket of job.buckets ?? []) {
+        const names = grouped.get(bucket);
+        if (names) {
+          names.push(job.name);
+        } else {
+          grouped.set(bucket, [job.name]);
+        }
       }
     }
     return [...grouped.entries()].map(([name, jobNames]) => ({ name, jobs: jobNames }));

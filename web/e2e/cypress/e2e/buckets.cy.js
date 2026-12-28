@@ -7,7 +7,32 @@ describe('Parallel buckets', () => {
       .should('be.visible')
       .and('have.attr', 'data-bucket-checked', 'true')
       .and('contain', 'E2E Parallel Bucket');
+    cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Shared Bucket"]')
+      .should('be.visible')
+      .and('have.attr', 'data-bucket-checked', 'true')
+      .and('contain', 'E2E Shared Bucket');
 
+    cy.get('form.modal-backdrop button').click({ force: true });
+  });
+
+  it('should allow a job in multiple buckets', () => {
+    cy.visit('/');
+
+    cy.get('[data-test-id="select-button"]').click();
+    cy.contains('button', 'No Jobs').click();
+
+    cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Shared Bucket"]').should('be.enabled').click();
+    cy.get('[data-test-job="E2E Parallel One"] input[type="checkbox"]').should('be.checked');
+    cy.get('[data-test-job="E2E Shared Job"] input[type="checkbox"]').should('be.checked');
+    cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Shared Bucket"]').should('have.attr', 'data-bucket-checked', 'true');
+    cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('have.attr', 'data-bucket-checked', 'false');
+
+    cy.get('[data-test-id="bucket-toggle"][data-test-bucket="E2E Parallel Bucket"]').should('be.enabled').click();
+    cy.get('[data-test-job="E2E Parallel One"] input[type="checkbox"]').should('be.checked');
+    cy.get('[data-test-job="E2E Parallel Two"] input[type="checkbox"]').should('be.checked');
+    cy.get('[data-test-job="E2E Shared Job"] input[type="checkbox"]').should('not.be.checked');
+
+    cy.contains('button', 'All Jobs').click();
     cy.get('form.modal-backdrop button').click({ force: true });
   });
 

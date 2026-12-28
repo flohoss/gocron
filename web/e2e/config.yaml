@@ -44,6 +44,10 @@ execution:
       jobs:
         - 'E2E Parallel One'
         - 'E2E Parallel Two'
+    - name: 'E2E Shared Bucket'
+      jobs:
+        - 'E2E Parallel One'
+        - 'E2E Shared Job'
 
 job_defaults:
   cron: '0 3 * * 0'
@@ -79,6 +83,11 @@ jobs:
       - echo "first command"
       - sleep 2
       - echo "second command"
+
+  - name: 'E2E Shared Job'
+    disable_cron: true
+    commands:
+      - echo "shared"
 
   - name: 'E2E Retry Test'
     disable_cron: true
