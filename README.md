@@ -39,17 +39,9 @@ A self-hosted task scheduler built with Go and Vue.js. Define recurring jobs in 
   </picture>
 </p>
 
-## Table of Contents
-
-- [Quick Start](#quick-start)
-  - [NixOS](#nixos)
-- [Screenshots](#screenshots)
-- [Features](#features)
-- [Documentation](#documentation)
-- [Development](#development)
-- [License](#license)
-
 ## Quick Start
+
+### Docker
 
 Just run the container — GoCron creates a default config with example jobs on first start if none exists:
 
@@ -65,7 +57,7 @@ Open <http://localhost:8156> to view your jobs, trigger runs manually, and inspe
 
 > **Security:** Authentication is disabled by default. Keep GoCron on a trusted network or configure OIDC and a TLS-terminating reverse proxy before exposing it to an untrusted network. See [Safety & security](docs/security.md).
 
-Or with Docker Compose:
+### Docker Compose
 
 ```yml
 services:
@@ -77,8 +69,6 @@ services:
     volumes:
       - ./config/:/app/config/
 ```
-
-Release tags use Calendar Versioning (`YYYY.MM.N`, e.g. `2026.12.1`). Tagged GitHub releases also include downloadable Linux binaries. Run `./gocron_<version>_linux_<arch> --version` to inspect the embedded version metadata.
 
 ### NixOS
 
@@ -101,7 +91,7 @@ services.gocron = {
 
 See the [package](https://search.nixos.org/packages?query=gocron) and [module options](https://search.nixos.org/options?query=gocron) on search.nixos.org for the full list of settings.
 
-## One-Click Deploy
+### One-Click Deploy
 
 [![Deploy on RepoCloud](https://d16t0pc4846x52.cloudfront.net/deploylobe.svg)](https://repocloud.io/details/gocron/)
 
@@ -129,6 +119,10 @@ See the [package](https://search.nixos.org/packages?query=gocron) and [module op
 ## Development
 
 All development workflows — tests, code generation, formatting, dependency updates, and automatic rebuild — are documented in [`AGENTS.md`](AGENTS.md).
+
+## Releases
+
+Release tags use Calendar Versioning (`YYYY.MM.N`, e.g. `2026.12.1`). Tagged GitHub releases also include downloadable Linux binaries. Run `./gocron_<version>_linux_<arch> --version` to inspect the embedded version metadata.
 
 ## License
 
