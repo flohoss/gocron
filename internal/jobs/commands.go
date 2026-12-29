@@ -55,7 +55,7 @@ func (cs *CommandsService) execute(cmdString string, job *config.Job) {
 
 	envs := cs.cfg.EnvsForJob(job)
 	cs.Events.SendCommandEvent(int(Debug), envKeysMessage(envs.Order))
-	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command %q with job %s", cmdString, job.Name))
+	cs.Events.SendCommandEvent(int(Debug), fmt.Sprintf("Executing command: %s (job: %s)", cmdString, job.Name))
 	out, err := executeWithEnv(cmdString, settings, jobEnvironment(envs))
 	if err != nil {
 		cs.Events.SendCommandEvent(int(Error), fmt.Sprintf("Error executing command: %s, %s", cmdString, err.Error()))

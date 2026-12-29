@@ -512,7 +512,7 @@ func TestExecuteCommand_ExpandsJobEnvInAllowlistMode(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() {
-		cs.ExecuteCommand("echo value=${EXECUTE_TEST_VALUE}", "env-execute-job")
+		cs.ExecuteCommand(`echo value="${EXECUTE_TEST_VALUE}"`, "env-execute-job")
 		close(done)
 	}()
 	select {
@@ -522,20 +522,24 @@ func TestExecuteCommand_ExpandsJobEnvInAllowlistMode(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
-	for {
+	var loggedRawCommand, loggedExpandedOutput bool
+	for !loggedRawCommand || !loggedExpandedOutput {
 		select {
 		case payload := <-commandEvents:
 			var info events.CommandInfo
 			if err := json.Unmarshal(payload, &info); err != nil {
 				t.Fatalf("failed to parse command event: %v", err)
 			}
+			if info.Severity == int(Debug) && info.Command == `Executing command: echo value="${EXECUTE_TEST_VALUE}" (job: Env Execute Job)` {
+				loggedRawCommand = true
+			}
 			if info.Severity == int(Info) && strings.Contains(info.Command, "value=from-env") {
-				return
+				loggedExpandedOutput = true
 			}
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("expected command output to contain the expanded job env value")
+			t.Fatalf("expected raw command log and expanded output, got raw=%v expanded=%v", loggedRawCommand, loggedExpandedOutput)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

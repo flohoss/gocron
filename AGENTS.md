@@ -13,6 +13,7 @@ Read before making changes. Rule-oriented and self-contained.
 - **No comments** in production code unless they explain a non-obvious constraint or why a workaround must stay. Prefer descriptive function or service names.
 - **Test comments are allowed** when the tested behaviour is not obvious from the test name: a short block above the test explaining what it asserts and why it exists.
 - **Document verified behavior.** Only state software functionality in documentation when a test confirms it; do not mention the test in user-facing docs.
+- **Reuse tests.** Before adding a test, check whether an existing test already covers the same setup or path; extend it instead of duplicating setup.
 - **No code markers** like `// ... existing code ...` in edits.
 - Go imports: stdlib, then external, then internal (`github.com/flohoss/gocron/...`), each block alphabetical.
 - Never edit generated files (`internal/store/sqlc/*.go`, `models.go`, `web/src/client/`).
