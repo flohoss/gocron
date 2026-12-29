@@ -20,6 +20,8 @@ export type JobBucket = {
   jobs: string[];
 };
 
+const RUN_PAGE_SIZE = 5;
+
 export const useJobs = createGlobalState(() => {
   const route = useRoute();
 
@@ -27,6 +29,8 @@ export const useJobs = createGlobalState(() => {
   const jobs = ref(new Map<string, JobView>());
   const error = ref<string | null>(null);
   const loading = ref(false);
+  const loadingOlderRuns = ref(false);
+  const hasMoreRuns = ref(true);
   const loadJobs = ref(false);
   const checked = ref<string[]>([]);
   const search = ref('');
@@ -172,21 +176,27 @@ export const useJobs = createGlobalState(() => {
     return [...byId.values()].sort((a, b) => a.start_time_unix - b.start_time_unix);
   }
 
+  let olderRunsRequest = 0;
+
   async function fetchJob() {
     error.value = null;
     loading.value = true;
+    olderRunsRequest++;
+    loadingOlderRuns.value = false;
+    hasMoreRuns.value = true;
 
     try {
       if (!currentJob.value) return;
       const jobName = currentJob.value.name;
       const jobSlug = currentJob.value.slug;
 
-      const result = await getRuns({ path: { job_name: jobSlug } });
+      const result = await getRuns({ path: { job_name: jobSlug }, query: { limit: RUN_PAGE_SIZE } });
       if (!result.data) return;
 
       const existingJobView = jobs.value.get(jobName);
       if (!existingJobView) return;
 
+      hasMoreRuns.value = result.data.length >= RUN_PAGE_SIZE;
       jobs.value.set(jobName, {
         ...existingJobView,
         runs: mergeRuns(existingJobView.runs ?? [], result.data),
@@ -198,6 +208,49 @@ export const useJobs = createGlobalState(() => {
     }
   }
 
+  async function fetchOlderRuns() {
+    if (loadingOlderRuns.value || !hasMoreRuns.value) return;
+    const job = currentJob.value;
+    const oldestRun = job?.runs?.[0];
+    if (!job || !oldestRun) return;
+
+    const request = ++olderRunsRequest;
+    const jobName = job.name;
+    const jobSlug = job.slug;
+    loadingOlderRuns.value = true;
+
+    try {
+      const result = await getRuns({
+        path: { job_name: jobSlug },
+        query: { limit: RUN_PAGE_SIZE, before: oldestRun.start_time_unix },
+      });
+      if (request !== olderRunsRequest) return;
+      if (!result.data || result.data.length === 0) {
+        hasMoreRuns.value = false;
+        return;
+      }
+      if (result.data.length < RUN_PAGE_SIZE) {
+        hasMoreRuns.value = false;
+      }
+
+      const existingJobView = jobs.value.get(jobName);
+      if (!existingJobView) return;
+
+      jobs.value.set(jobName, {
+        ...existingJobView,
+        runs: mergeRuns(existingJobView.runs ?? [], result.data),
+      });
+    } catch (err: any) {
+      if (request === olderRunsRequest) {
+        error.value = err.toString();
+      }
+    } finally {
+      if (request === olderRunsRequest) {
+        loadingOlderRuns.value = false;
+      }
+    }
+  }
+
   return {
     idle,
     jobs,
@@ -205,6 +258,7 @@ export const useJobs = createGlobalState(() => {
     filteredJobs,
     filteredBuckets,
     loading,
+    hasMoreRuns,
     loadJobs,
     disabled,
     currentJob,
@@ -214,5 +268,6 @@ export const useJobs = createGlobalState(() => {
     parseEventInfo,
     fetchJobs,
     fetchJob,
+    fetchOlderRuns,
   };
 });
