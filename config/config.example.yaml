@@ -44,7 +44,7 @@ terminal:
     restic:
       args:
         - version
-    export:
+    echo:
       # Do not check arguments, allow all of them
       allow_all_args: true
 
