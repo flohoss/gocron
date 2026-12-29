@@ -32,6 +32,30 @@ func (s *recordingJobService) ChangeJobs(states []config.JobState) error {
 	return s.err
 }
 
+type recordingRunsService struct {
+	stubJobService
+	name   string
+	limit  int64
+	before int64
+	runs   []jobs.RunView
+	err    error
+}
+
+func (s *recordingRunsService) ListRuns(name string, limit, before int64) ([]jobs.RunView, error) {
+	s.name = name
+	s.limit = limit
+	s.before = before
+	return s.runs, s.err
+}
+
+func listRunsTestAPI(t *testing.T, service JobService) humatest.TestAPI {
+	t.Helper()
+	_, api := humatest.New(t)
+	h := NewJobHandler(service)
+	huma.Register(api, h.listRunsOperation(), h.listRunsHandler)
+	return api
+}
+
 func changeJobsTestAPI(t *testing.T, service JobService) humatest.TestAPI {
 	t.Helper()
 	_, api := humatest.New(t)
@@ -122,5 +146,35 @@ func TestChangeJobHandler_ReturnsNotFoundForMissingJob(t *testing.T) {
 	rec := api.Put("/api/jobs", []config.JobState{{Name: "Missing Job", Disabled: true}})
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListRunsHandler_ForwardsCursorAndLimit(t *testing.T) {
+	service := &recordingRunsService{runs: []jobs.RunView{{ID: 1}}}
+	api := listRunsTestAPI(t, service)
+
+	rec := api.Get("/api/runs/nightly-job?limit=3&before=1700000000000")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if service.name != "nightly-job" || service.limit != 3 || service.before != 1700000000000 {
+		t.Fatalf("unexpected arguments: name=%q limit=%d before=%d", service.name, service.limit, service.before)
+	}
+
+	rec = api.Get("/api/runs/nightly-job")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for defaults, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if service.limit != 5 || service.before != 0 {
+		t.Fatalf("expected default limit 5 and before 0, got limit=%d before=%d", service.limit, service.before)
+	}
+}
+
+func TestListRunsHandler_RejectsMalformedCursor(t *testing.T) {
+	api := listRunsTestAPI(t, &recordingRunsService{})
+
+	rec := api.Get("/api/runs/nightly-job?before=not-a-number")
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for malformed cursor, got %d: %s", rec.Code, rec.Body.String())
 	}
 }

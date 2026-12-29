@@ -96,11 +96,12 @@ FROM
     FROM
       runs
     WHERE
-      job_slug = ?
+      job_slug = ?1
+      AND start_time < ?2
     ORDER BY
       start_time DESC
     LIMIT
-      ?
+      ?3
   ) AS sub
 ORDER BY
   start_time ASC
@@ -108,11 +109,12 @@ ORDER BY
 
 type GetRunsParams struct {
 	JobSlug string `json:"job_slug"`
+	Before  int64  `json:"before"`
 	Limit   int64  `json:"limit"`
 }
 
 func (q *Queries) GetRuns(ctx context.Context, arg GetRunsParams) ([]Run, error) {
-	rows, err := q.db.QueryContext(ctx, getRuns, arg.JobSlug, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, getRuns, arg.JobSlug, arg.Before, arg.Limit)
 	if err != nil {
 		return nil, err
 	}

@@ -18,11 +18,12 @@ FROM
     FROM
       runs
     WHERE
-      job_slug = ?
+      job_slug = sqlc.arg(job_slug)
+      AND start_time < sqlc.arg(before)
     ORDER BY
       start_time DESC
     LIMIT
-      ?
+      sqlc.arg(limit)
   ) AS sub
 ORDER BY
   start_time ASC;

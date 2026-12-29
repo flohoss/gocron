@@ -13,7 +13,7 @@ import (
 
 type JobLister interface {
 	ListJobs() ([]jobs.JobView, error)
-	ListRuns(name string, limit int64) ([]jobs.RunView, error)
+	ListRuns(name string, limit int64, before int64) ([]jobs.RunView, error)
 }
 
 type JobRunner interface {
@@ -66,7 +66,7 @@ func (jh *JobHandler) listRunsOperation() huma.Operation {
 		Method:      http.MethodGet,
 		Path:        "/api/runs/{job_name}",
 		Summary:     "Get runs",
-		Description: "Get runs with logs for a job.",
+		Description: "Get runs with logs for a job, optionally before a start time cursor.",
 		Tags:        []string{"Runs"},
 	}
 }
@@ -76,10 +76,11 @@ type Runs struct {
 }
 
 func (jh *JobHandler) listRunsHandler(ctx context.Context, input *struct {
-	Name  string `path:"job_name" minLength:"1" maxLength:"255" doc:"job name"`
-	Limit int64  `query:"limit" default:"5" doc:"number of runs to return"`
+	Name   string `path:"job_name" minLength:"1" maxLength:"255" doc:"job name"`
+	Limit  int64  `query:"limit" default:"5" doc:"number of runs to return"`
+	Before int64  `query:"before" default:"0" doc:"only return runs started before this unix millisecond timestamp"`
 }) (*Runs, error) {
-	runViews, err := jh.jobs.ListRuns(input.Name, input.Limit)
+	runViews, err := jh.jobs.ListRuns(input.Name, input.Limit, input.Before)
 	if err != nil {
 		if errors.Is(err, jobs.ErrJobNotFound) {
 			return nil, huma.Error404NotFound("Job not found")

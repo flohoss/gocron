@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -198,7 +200,7 @@ func TestExecuteJob_RunsWhileAnotherRunIsActive(t *testing.T) {
 		t.Fatal("expected a manual run to execute even while another run is active")
 	}
 
-	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "manual", Limit: 1})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: "manual", Limit: 1})
 	if err != nil {
 		t.Fatalf("failed to get runs: %v", err)
 	}
@@ -412,7 +414,7 @@ func TestExecuteJobs_ParallelKeepsJobEnvironmentsIsolated(t *testing.T) {
 		{"parallel-env-a", "env-a"},
 		{"parallel-env-b", "env-b"},
 	} {
-		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: tc.slug, Limit: 1})
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: tc.slug, Limit: 1})
 		if err != nil {
 			t.Fatalf("GetRuns(%s): %v", tc.slug, err)
 		}
@@ -589,7 +591,7 @@ func TestExecuteJobs_DocumentedBucketMatrix(t *testing.T) {
 		t.Fatal("expected the documented batch order to succeed")
 	}
 
-	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "nightly-cleanup", Limit: 5})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: "nightly-cleanup", Limit: 5})
 	if err != nil {
 		t.Fatalf("GetRuns: %v", err)
 	}
@@ -692,7 +694,7 @@ func TestExecuteJobs_JobInMultipleBucketsRunsOnceInFirstBucket(t *testing.T) {
 		t.Fatal("expected both buckets to succeed")
 	}
 
-	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "shared-job", Limit: 5})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: "shared-job", Limit: 5})
 	if err != nil {
 		t.Fatalf("GetRuns: %v", err)
 	}
@@ -782,7 +784,7 @@ func TestExecuteJobs_SkipsSequentialBatchWhenBucketIsActive(t *testing.T) {
 		t.Fatalf("unexpected error from bucket batch: %v", err)
 	}
 
-	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "sequential", Limit: 1})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: "sequential", Limit: 1})
 	if err != nil {
 		t.Fatalf("GetRuns: %v", err)
 	}
@@ -931,7 +933,7 @@ func TestExecuteJobs_RunsSelectionDisabledJobs(t *testing.T) {
 		t.Fatal("expected the scheduled job to run")
 	}
 
-	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: "cron-disabled-selection", Limit: 1})
+	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: "cron-disabled-selection", Limit: 1})
 	if err != nil {
 		t.Fatalf("GetRuns: %v", err)
 	}
@@ -973,7 +975,7 @@ func TestRunAllJobs_SkipsSelectionDisabledJobs(t *testing.T) {
 		{slug: "config-load-job", want: 0},
 		{slug: "unselected-job", want: 0},
 	} {
-		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: tc.slug, Limit: 1})
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: tc.slug, Limit: 1})
 		if err != nil {
 			t.Fatalf("GetRuns(%s): %v", tc.slug, err)
 		}
@@ -1135,6 +1137,7 @@ func TestStopRunning_MarksRunningAsCanceled(t *testing.T) {
 	}
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: run.JobSlug,
 		Limit:   1,
 	})
@@ -1201,6 +1204,7 @@ func TestExecuteJob_Success(t *testing.T) {
 	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: "test-success",
 		Limit:   1,
 	})
@@ -1240,6 +1244,7 @@ func TestExecuteJob_KeepsProcessEnv(t *testing.T) {
 	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: "test-env",
 		Limit:   1,
 	})
@@ -1290,7 +1295,7 @@ func TestExecuteJobs_JobEnvDoesNotLeakIntoNextJob(t *testing.T) {
 	}
 
 	for _, slug := range []string{"leaks-env", "sees-no-env"} {
-		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: slug, Limit: 1})
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{Before: math.MaxInt64, JobSlug: slug, Limit: 1})
 		if err != nil {
 			t.Fatalf("GetRuns(%s): %v", slug, err)
 		}
@@ -1321,6 +1326,7 @@ func TestExecuteJob_Failure(t *testing.T) {
 	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: "test-failure",
 		Limit:   1,
 	})
@@ -1352,7 +1358,7 @@ func TestListRuns_AcceptsJobName(t *testing.T) {
 	_ = js.ExecuteJob(cfg.JobByName("config-load-job"))
 
 	for _, name := range []string{"config-load-job", "Config Load Job"} {
-		runs, err := js.ListRuns(name, 5)
+		runs, err := js.ListRuns(name, 5, 0)
 		if err != nil {
 			t.Fatalf("ListRuns(%q): unexpected error %v", name, err)
 		}
@@ -1360,6 +1366,85 @@ func TestListRuns_AcceptsJobName(t *testing.T) {
 			t.Fatalf("ListRuns(%q): expected 1 run, got %d", name, len(runs))
 		}
 	}
+}
+
+func TestListRuns_PagesOlderRunsWithBeforeCursor(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	cfg := loadJobsConfig(t, config.HealthCheck{})
+	js := &JobService{cfg: cfg, Queries: queries}
+
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	runIDs := make([]int64, 0, 7)
+	for i := range 7 {
+		run, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
+			JobName:   "Config Load Job",
+			JobSlug:   "config-load-job",
+			StatusID:  Finished.Int64(),
+			StartTime: base + int64(i)*1000,
+		})
+		if err != nil {
+			t.Fatalf("failed to create run %d: %v", i, err)
+		}
+		runIDs = append(runIDs, run.ID)
+	}
+	for _, idx := range []int{1, 5} {
+		if _, err := queries.CreateLog(context.Background(), sqlc.CreateLogParams{
+			CreatedAt:  base + int64(idx)*1000 + 1,
+			RunID:      runIDs[idx],
+			SeverityID: int64(Info),
+			Message:    fmt.Sprintf("log-%d", idx),
+		}); err != nil {
+			t.Fatalf("failed to create log for run %d: %v", idx, err)
+		}
+	}
+
+	firstPage, err := js.ListRuns("Config Load Job", 3, 0)
+	if err != nil {
+		t.Fatalf("first page: %v", err)
+	}
+	wantRunIDs := []int64{runIDs[4], runIDs[5], runIDs[6]}
+	if got := runViewIDs(firstPage); !slices.Equal(got, wantRunIDs) {
+		t.Fatalf("first page IDs = %v, want %v", got, wantRunIDs)
+	}
+	if len(firstPage[1].Logs) != 1 || firstPage[1].Logs[0].Message != "log-5" {
+		t.Fatalf("expected log on newest page run, got %+v", firstPage[1].Logs)
+	}
+
+	secondPage, err := js.ListRuns("Config Load Job", 3, firstPage[0].StartTimeUnix)
+	if err != nil {
+		t.Fatalf("second page: %v", err)
+	}
+	wantRunIDs = []int64{runIDs[1], runIDs[2], runIDs[3]}
+	if got := runViewIDs(secondPage); !slices.Equal(got, wantRunIDs) {
+		t.Fatalf("second page IDs = %v, want %v", got, wantRunIDs)
+	}
+	if len(secondPage[0].Logs) != 1 || secondPage[0].Logs[0].Message != "log-1" {
+		t.Fatalf("expected log on older run, got %+v", secondPage[0].Logs)
+	}
+
+	lastPage, err := js.ListRuns("Config Load Job", 3, secondPage[0].StartTimeUnix)
+	if err != nil {
+		t.Fatalf("last page: %v", err)
+	}
+	if got := runViewIDs(lastPage); !slices.Equal(got, []int64{runIDs[0]}) {
+		t.Fatalf("last page IDs = %v, want [%d]", got, runIDs[0])
+	}
+
+	emptyPage, err := js.ListRuns("Config Load Job", 3, lastPage[0].StartTimeUnix)
+	if err != nil {
+		t.Fatalf("empty page: %v", err)
+	}
+	if len(emptyPage) != 0 {
+		t.Fatalf("expected no runs before the oldest run, got %d", len(emptyPage))
+	}
+}
+
+func runViewIDs(runs []RunView) []int64 {
+	ids := make([]int64, 0, len(runs))
+	for _, run := range runs {
+		ids = append(ids, run.ID)
+	}
+	return ids
 }
 
 func TestExecuteJob_Canceled(t *testing.T) {
@@ -1388,6 +1473,7 @@ func TestExecuteJob_Canceled(t *testing.T) {
 	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: "test-canceled",
 		Limit:   1,
 	})
@@ -1474,6 +1560,7 @@ func TestShutdown_CancelsRunningJobs(t *testing.T) {
 			}
 
 			runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+				Before:  math.MaxInt64,
 				JobSlug: job.Slug,
 				Limit:   1,
 			})
@@ -1513,6 +1600,7 @@ func TestExecuteJob_Timeout(t *testing.T) {
 	_ = js.ExecuteJob(job)
 
 	runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: "test-timeout",
 		Limit:   1,
 	})
@@ -1556,6 +1644,7 @@ func TestDeleteOldRuns(t *testing.T) {
 	}
 
 	oldRuns, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: oldRun.JobSlug,
 		Limit:   10,
 	})
@@ -1588,6 +1677,7 @@ func TestDeleteObsoleteRuns(t *testing.T) {
 	}
 
 	obsoleteRuns, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
 		JobSlug: obsoleteRun.JobSlug,
 		Limit:   10,
 	})

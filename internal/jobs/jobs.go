@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -454,13 +455,17 @@ func (js *JobService) ListJobs() ([]JobView, error) {
 	return result, nil
 }
 
-func (js *JobService) ListRuns(name string, limit int64) ([]RunView, error) {
+func (js *JobService) ListRuns(name string, limit int64, before int64) ([]RunView, error) {
 	job := js.cfg.JobByName(name)
 	if job == nil {
 		return nil, ErrJobNotFound
 	}
 
-	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: job.Slug, Limit: limit})
+	if before <= 0 {
+		before = math.MaxInt64
+	}
+
+	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{JobSlug: job.Slug, Before: before, Limit: limit})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get runs for job %s: %w", name, err)
 	}

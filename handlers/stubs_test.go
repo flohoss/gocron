@@ -9,7 +9,7 @@ type stubJobService struct{}
 
 func (s *stubJobService) ListJobs() ([]jobs.JobView, error) { return nil, nil }
 
-func (s *stubJobService) ListRuns(string, int64) ([]jobs.RunView, error) { return nil, nil }
+func (s *stubJobService) ListRuns(string, int64, int64) ([]jobs.RunView, error) { return nil, nil }
 
 func (s *stubJobService) RunAllJobs() (bool, error) { return true, nil }
 
