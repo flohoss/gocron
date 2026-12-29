@@ -34,4 +34,35 @@ describe('Terminal job environments', () => {
     cy.contains('code', 'Executing command: echo plain', { timeout: 15000 }).should('exist');
     cy.contains('code', 'plain', { timeout: 15000 }).should('exist');
   });
+
+  it('should preselect the job environment from the job detail terminal button', () => {
+    cy.visit('/');
+
+    cy.contains('[data-test-id="job-link"]', 'E2E Job Env Overrides Default').click();
+    cy.get('[data-test-id="job-terminal-button"]').click();
+
+    cy.location('pathname').should('eq', '/commands');
+    cy.location('search').should('eq', '?job=e2e-job-env-overrides-default');
+    cy.get('[data-test-id="env-select"]').should('have.value', 'e2e-job-env-overrides-default');
+    cy.get('input[placeholder="Command"]').type('printenv SLEEP_TIME{enter}');
+
+    cy.contains('code', 'Setting environment variables: SLEEP_TIME', { timeout: 15000 }).should('exist');
+    cy.contains('code', '99', { timeout: 15000 }).should('exist');
+  });
+
+  it('should preselect the job environment from the terminal URL', () => {
+    cy.visit('/commands?job=e2e-job-env-overrides-default');
+
+    cy.get('[data-test-id="env-select"]').should('have.value', 'e2e-job-env-overrides-default');
+  });
+
+  it('should update the query when the job environment changes', () => {
+    cy.visit('/commands?job=e2e-job-env-overrides-default');
+
+    cy.get('[data-test-id="env-select"]').select('E2E Default Env Inherited');
+    cy.location('search').should('eq', '?job=e2e-default-env-inherited');
+
+    cy.get('[data-test-id="env-select"]').select('No environment');
+    cy.location('search').should('eq', '');
+  });
 });

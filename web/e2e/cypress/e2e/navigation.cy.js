@@ -33,6 +33,7 @@ describe('Navigation', () => {
 
               cy.get('[data-test-id="run-button"]').should('be.visible').should('have.attr', 'title', `Run ${jobName}`);
 
+              cy.get('[data-test-id="job-terminal-button"]').should('be.visible').should('have.attr', 'title', 'Terminal');
               cy.get('[data-test-id="terminal-button"]').should('not.exist');
               cy.get('[data-test-id="openapi-button"]').should('not.exist');
               cy.get('[data-test-id="select-button"]').should('not.exist');

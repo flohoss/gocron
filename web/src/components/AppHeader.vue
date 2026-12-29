@@ -64,19 +64,27 @@ const showExtraButtons = computed(() => currentJob.value === null);
           onclick="selectModal.showModal()"
           title="Select Jobs"
           data-test-id="select-button"
-          class="btn px-3 btn-soft rounded-l-full"
-          :class="[jobsUnchecked ? 'btn-primary' : 'btn-secondary', showExtraButtons ? 'join-item' : '']"
+          class="btn px-3 btn-soft join-item rounded-l-full"
+          :class="jobsUnchecked ? 'btn-primary' : 'btn-secondary'"
           :disabled="disabled"
         >
           <span class="icon-[fa7-solid--list-check] size-4"></span>
         </button>
         <button
+          v-if="currentJob"
+          @click="router.push({ name: 'commandView', query: { job: currentJob.slug } })"
+          title="Terminal"
+          data-test-id="job-terminal-button"
+          class="btn px-[0.7rem] btn-soft join-item rounded-l-full"
+        >
+          <span class="icon-[fa7-solid--terminal] size-4"></span>
+        </button>
+        <button
           @click="run"
           data-test-id="run-button"
           :title="playLabel"
-          class="btn px-[0.6rem] btn-soft"
+          class="btn px-[0.6rem] btn-soft join-item rounded-r-full"
           :disabled="disabled || checked.length === 0"
-          :class="showExtraButtons ? 'join-item rounded-r-full' : 'btn-circle'"
         >
           <span v-if="!disabled || loading" class="icon-[fa7-solid--play] size-4"></span>
           <span v-else class="loading loading-spinner size-4"></span>

@@ -2,6 +2,7 @@
 import { useEventSource, useMagicKeys } from '@vueuse/core';
 import CommandWindow from '../components/utils/CommandWindow.vue';
 import { computed, ref, watch, watchEffect } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { postCommand } from '../client/sdk.gen';
 import { GetColor } from '../severity';
 import { useCommands } from '../stores/useCommands';
@@ -11,6 +12,8 @@ import { useJobs } from '../stores/useJobs';
 const { responses, history, addResponse, addToHistory, clearResponses, selectedJobSlug } = useCommands();
 const { canUseApp } = useAuth();
 const { jobs } = useJobs();
+const route = useRoute();
+const router = useRouter();
 
 const { data, close } = useEventSource(
   computed(() => (canUseApp.value ? '/api/events?stream=command' : undefined)),
@@ -30,6 +33,28 @@ watch(data, () => {
 const command = ref('');
 const historyIndex = ref(-1);
 const jobOptions = computed(() => [...jobs.value.values()]);
+const requestedJobSlug = computed(() => (typeof route.query.job === 'string' ? route.query.job : ''));
+const appliedJobSlug = ref('');
+
+watch(
+  [requestedJobSlug, jobOptions],
+  ([slug, options]) => {
+    if (!slug) {
+      appliedJobSlug.value = '';
+      return;
+    }
+    if (slug === appliedJobSlug.value || options.length === 0) return;
+    appliedJobSlug.value = slug;
+    selectedJobSlug.value = options.some((job) => job.slug === slug) ? slug : '';
+  },
+  { immediate: true }
+);
+
+function updateJobQuery(event: Event) {
+  const slug = (event.target as HTMLSelectElement).value;
+  if (requestedJobSlug.value === slug) return;
+  router.replace({ name: 'commandView', query: { ...route.query, job: slug || undefined } });
+}
 
 function executeCommand() {
   postCommand({
@@ -94,7 +119,7 @@ watchEffect(() => {
       <div class="grid gap-5">
         <label class="select w-full">
           <span class="icon-[fa7-solid--briefcase] size-4"></span>
-          <select v-model="selectedJobSlug" data-test-id="env-select" aria-label="Job environment">
+          <select v-model="selectedJobSlug" @change="updateJobQuery" data-test-id="env-select" aria-label="Job environment">
             <option value="">No environment</option>
             <option v-for="job in jobOptions" :key="job.slug" :value="job.slug">{{ job.name }}</option>
           </select>
