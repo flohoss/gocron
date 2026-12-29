@@ -3,13 +3,14 @@ services:
     volumes:
       - ./:/app/
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./web/e2e/config.yaml:/app/config/config.yaml
+      - ./${E2E_CONFIG:-web/e2e/config.yaml}:/app/config/config.yaml
     environment:
       - TZ=UTC
+      - GC_DB_LOCATION=${GC_DB_LOCATION:-/tmp}
     # -buildvcs=false: the mounted .git from actions/checkout has a detached HEAD
     # that causes go build to fail with "error obtaining VCS status".
     command: >
-      sh -c "go build -buildvcs=false -o tmp/main . && exec ./tmp/main"
+      sh -c "go build -buildvcs=false -ldflags '-X github.com/flohoss/gocron/internal/buildinfo.Version=${APP_VERSION:-dev}' -o tmp/main . && exec ./tmp/main"
     healthcheck:
       test: ['CMD', 'curl', '-f', 'http://127.0.0.1:8156/health']
       start_period: 30s
