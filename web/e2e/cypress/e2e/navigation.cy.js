@@ -2,6 +2,7 @@ describe('Navigation', () => {
   it('should render the jobs page', () => {
     cy.visit('/').then(() => {
       cy.get('.container').should('be.visible');
+      cy.get('[data-test-id="brand"]').should('contain', 'GoCron');
 
       cy.get('[data-test-id="terminal-button"]').should('be.visible');
       cy.get('[data-test-id="openapi-button"]').should('be.visible');
