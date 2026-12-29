@@ -79,7 +79,7 @@ function changeAction(action: JobAction) {
       </div>
       <label class="input w-full">
         <span class="icon-[fa7-solid--search] size-4"></span>
-        <input type="search" v-model="search" class="grow" placeholder="Search" />
+        <input type="search" v-model="search" class="grow" placeholder="Search" autofocus />
       </label>
       <div class="grid sm:grid-cols-2 gap-2">
         <label class="label flex gap-5" v-for="[id] in filteredJobs.entries()" :key="id" data-test-id="job-toggle" :data-test-job="id">

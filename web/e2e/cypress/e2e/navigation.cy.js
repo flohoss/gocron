@@ -70,7 +70,7 @@ describe('Navigation', () => {
     cy.get('[data-test-id="select-button"]').click();
     cy.get('#selectModal').should('have.attr', 'open');
     cy.contains('h3', 'Select Jobs').should('be.visible');
-    cy.get('input[type="search"]').should('be.visible').type('job');
+    cy.get('input[type="search"]').should('be.visible').should('be.focused').type('job');
 
     cy.get('form.modal-backdrop button').click({ force: true });
     cy.get('#selectModal').should('not.have.attr', 'open');
