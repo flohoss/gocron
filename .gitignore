@@ -222,3 +222,6 @@ coverage.out
 coverage.out.raw
 coverage.txt
 coverage.html
+
+web/e2e/screenshots/
+web/e2e/cypress/screenshots/
