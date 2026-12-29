@@ -55,11 +55,11 @@ describe('README screenshots', () => {
       cy.screenshot(`job-${theme}`, { capture: 'viewport' });
 
       cy.visit('/commands');
-      cy.get('[data-test-id="env-select"]').should('be.visible');
-      cy.get('input[placeholder="Command"]').type('echo "Hello from GoCron"{enter}');
+      cy.get('[data-test-id="env-select"]').should('be.visible').select('Example Env Expansion');
+      cy.get('input[placeholder="Command"]').type('echo "value=${TEST_VALUE}"', { parseSpecialCharSequences: false }).type('{enter}');
       cy.get('code').should(($codes) => {
         const outputs = [...$codes].map((code) => code.textContent.trim());
-        expect(outputs).to.include('Hello from GoCron');
+        expect(outputs).to.include('value=default-value');
       });
       cy.get('input[placeholder="Command"]').type('whoami{enter}');
       cy.contains('code', 'command "whoami" is not allowed', { timeout: 15000 }).should('exist');

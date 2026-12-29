@@ -160,6 +160,8 @@ job_defaults:
   envs:
     - key: SLEEP_TIME
       value: '5'
+    - key: SHORT_SLEEP_TIME
+      value: '2'
   pre_commands:
     - echo "Starting backup..."
   post_commands:
@@ -176,7 +178,7 @@ jobs:
 
     commands:
       - echo "start"
-      - sleep 2
+      - sleep ${SHORT_SLEEP_TIME}
       - date
       - echo "done"
 
@@ -188,7 +190,7 @@ jobs:
     commands:
       - echo "before fail"
       - false
-      - sleep 2
+      - sleep ${SHORT_SLEEP_TIME}
       - echo "continues"
 
   - name: 'Example Env Expansion'
@@ -201,7 +203,7 @@ jobs:
         value: 'default-value'
     commands:
       - echo "value=${TEST_VALUE}"
-      - sleep 2
+      - sleep ${SHORT_SLEEP_TIME}
       - echo "value=${TEST_VALUE} done"
 
   - name: 'Example Timeout And Retries'
@@ -217,7 +219,7 @@ jobs:
 
     commands:
       - echo "timeout and retries configured"
-      - sleep 2
+      - sleep ${SHORT_SLEEP_TIME}
       - echo "timeout and retries done"
 
   - name: 'Example Manual Long Running'
@@ -225,5 +227,5 @@ jobs:
     disable_cron: true
 
     commands:
-      - sleep 5
+      - sleep ${SLEEP_TIME}
       - echo "manual done"
