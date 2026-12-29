@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -186,6 +187,89 @@ func TestSetupRouter_WithAuth_DocumentsSessionScheme(t *testing.T) {
 		if !strings.Contains(spec, expected) {
 			t.Errorf("expected %q in the OpenAPI spec", expected)
 		}
+	}
+}
+
+func authMe(t *testing.T, e *echo.Echo, cookie *http.Cookie) currentUserBody {
+	t.Helper()
+
+	req := httptest.NewRequest(http.MethodGet, auth.MeRoute, nil)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var body currentUserBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to decode current user response: %v", err)
+	}
+	return body
+}
+
+func TestSetupRouter_AuthMeReportsEnabledWithoutSession(t *testing.T) {
+	e, _ := setupRouterWithAuth(t)
+
+	body := authMe(t, e, nil)
+	if !body.AuthEnabled {
+		t.Fatal("expected auth_enabled to be true")
+	}
+	if body.Authenticated {
+		t.Fatal("expected an unauthenticated response without a session")
+	}
+}
+
+func TestSetupRouter_AuthMeReportsAuthenticatedSession(t *testing.T) {
+	e, authService := setupRouterWithAuth(t)
+
+	body := authMe(t, e, startSessionCookie(t, authService))
+	if !body.AuthEnabled || !body.Authenticated {
+		t.Fatalf("expected an authenticated session, got %+v", body)
+	}
+}
+
+func TestSetupRouter_AuthMeReportsDisabledAuth(t *testing.T) {
+	e, _ := setupRouter(t, auth.Options{})
+
+	body := authMe(t, e, nil)
+	if body.AuthEnabled || body.Authenticated {
+		t.Fatalf("expected auth to be disabled, got %+v", body)
+	}
+}
+
+func TestSetupRouter_LogoutClearsSessionAndRedirectsHome(t *testing.T) {
+	e, authService := setupRouterWithAuth(t)
+	session := startSessionCookie(t, authService)
+
+	req := httptest.NewRequest(http.MethodPost, auth.LogoutRoute, nil)
+	req.AddCookie(session)
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected %d, got %d: %s", http.StatusOK, rec.Code, rec.Body.String())
+	}
+
+	var body logoutBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("failed to decode logout response: %v", err)
+	}
+	if body.Redirect != "/" {
+		t.Fatalf("expected redirect /, got %q", body.Redirect)
+	}
+
+	var cleared bool
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == auth.SessionCookieName && cookie.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Fatal("expected the session cookie to be cleared")
 	}
 }
 

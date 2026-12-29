@@ -32,6 +32,22 @@ func (s *recordingJobService) ChangeJobs(states []config.JobState) error {
 	return s.err
 }
 
+type recordingRunnerService struct {
+	stubJobService
+	runErr      error
+	startErr    error
+	startedName string
+}
+
+func (s *recordingRunnerService) RunAllJobs() (bool, error) {
+	return s.runErr == nil, s.runErr
+}
+
+func (s *recordingRunnerService) StartJob(name string) error {
+	s.startedName = name
+	return s.startErr
+}
+
 type recordingRunsService struct {
 	stubJobService
 	name   string
@@ -61,6 +77,22 @@ func changeJobsTestAPI(t *testing.T, service JobService) humatest.TestAPI {
 	_, api := humatest.New(t)
 	h := NewJobHandler(service)
 	huma.Register(api, h.changeJobOperation(), h.changeJobHandler)
+	return api
+}
+
+func executeJobsTestAPI(t *testing.T, service JobService) humatest.TestAPI {
+	t.Helper()
+	_, api := humatest.New(t)
+	h := NewJobHandler(service)
+	huma.Register(api, h.executeJobsOperation(), h.executeJobsHandler)
+	return api
+}
+
+func executeJobTestAPI(t *testing.T, service JobService) humatest.TestAPI {
+	t.Helper()
+	_, api := humatest.New(t)
+	h := NewJobHandler(service)
+	huma.Register(api, h.executeJobOperation(), h.executeJobHandler)
 	return api
 }
 
@@ -176,5 +208,80 @@ func TestListRunsHandler_RejectsMalformedCursor(t *testing.T) {
 	rec := api.Get("/api/runs/nightly-job?before=not-a-number")
 	if rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 for malformed cursor, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListRunsHandler_MapsServiceErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{name: "not found", err: jobs.ErrJobNotFound, status: http.StatusNotFound},
+		{name: "internal error", err: errors.New("boom"), status: http.StatusInternalServerError},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := listRunsTestAPI(t, &recordingRunsService{err: tc.err})
+
+			rec := api.Get("/api/runs/nightly-job")
+			if rec.Code != tc.status {
+				t.Fatalf("expected %d, got %d: %s", tc.status, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestExecuteJobsHandler_StartsAllJobs(t *testing.T) {
+	api := executeJobsTestAPI(t, &recordingRunnerService{})
+
+	rec := api.Post("/api/jobs")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestExecuteJobsHandler_ReturnsConflictWhenRunActive(t *testing.T) {
+	api := executeJobsTestAPI(t, &recordingRunnerService{runErr: jobs.ErrRunActive})
+
+	rec := api.Post("/api/jobs")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestExecuteJobHandler_StartsRequestedJob(t *testing.T) {
+	service := &recordingRunnerService{}
+	api := executeJobTestAPI(t, service)
+
+	rec := api.Post("/api/jobs/nightly-job")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if service.startedName != "nightly-job" {
+		t.Fatalf("unexpected job name forwarded: %q", service.startedName)
+	}
+}
+
+func TestExecuteJobHandler_MapsServiceErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		err    error
+		status int
+	}{
+		{name: "not found", err: jobs.ErrJobNotFound, status: http.StatusNotFound},
+		{name: "internal error", err: errors.New("boom"), status: http.StatusInternalServerError},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := executeJobTestAPI(t, &recordingRunnerService{startErr: tc.err})
+
+			rec := api.Post("/api/jobs/nightly-job")
+			if rec.Code != tc.status {
+				t.Fatalf("expected %d, got %d: %s", tc.status, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }

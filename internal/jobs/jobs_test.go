@@ -1368,6 +1368,60 @@ func TestListRuns_AcceptsJobName(t *testing.T) {
 	}
 }
 
+func TestChangeJobs_UpdatesSelectionAndReportsMissingJob(t *testing.T) {
+	cfg := loadJobsConfig(t, config.HealthCheck{})
+	js := &JobService{cfg: cfg}
+
+	if err := js.ChangeJobs([]config.JobState{{Name: "Config Load Job", Disabled: true}}); err != nil {
+		t.Fatalf("unexpected error updating the job: %v", err)
+	}
+	if job := cfg.JobByName("config-load-job"); job == nil || !job.Disabled {
+		t.Fatalf("expected the job to be selection-disabled, got %+v", job)
+	}
+	if err := js.ChangeJobs([]config.JobState{{Name: "missing-job", Disabled: true}}); !errors.Is(err, ErrJobNotFound) {
+		t.Fatalf("expected ErrJobNotFound for a missing job, got %v", err)
+	}
+}
+
+func TestListJobs_IncludesRunDetailsAndBuckets(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	cfg := loadJobsConfigWithParallel(t, config.HealthCheck{}, []config.ParallelBucket{
+		{Name: "Backups", Jobs: []string{"backup-job"}},
+	})
+	js := &JobService{cfg: cfg, Queries: queries}
+
+	run, err := queries.CreateRun(context.Background(), sqlc.CreateRunParams{
+		JobName:   "backup-job",
+		JobSlug:   "backup-job",
+		StatusID:  Finished.Int64(),
+		StartTime: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create run: %v", err)
+	}
+
+	jobViews, err := js.ListJobs()
+	if err != nil {
+		t.Fatalf("ListJobs: %v", err)
+	}
+	var backup *JobView
+	for i := range jobViews {
+		if jobViews[i].Slug == "backup-job" {
+			backup = &jobViews[i]
+			break
+		}
+	}
+	if backup == nil {
+		t.Fatal("expected the backup job in the job list")
+	}
+	if len(backup.Runs) != 1 || backup.Runs[0].ID != run.ID {
+		t.Fatalf("expected the job to include its latest run, got %+v", backup.Runs)
+	}
+	if !slices.Equal(backup.Buckets, []string{"Backups"}) {
+		t.Fatalf("expected bucket membership to be included, got %v", backup.Buckets)
+	}
+}
+
 func TestListRuns_PagesOlderRunsWithBeforeCursor(t *testing.T) {
 	queries, _ := setupTestDB(t)
 	cfg := loadJobsConfig(t, config.HealthCheck{})
@@ -1752,6 +1806,111 @@ func TestListJobs_PropagatesDatabaseError(t *testing.T) {
 	}
 	if jobs != nil {
 		t.Fatalf("expected no jobs alongside the error, got %d", len(jobs))
+	}
+}
+
+func TestStartJob_DispatchesExistingJobAndRejectsUnknown(t *testing.T) {
+	queries, _ := setupTestDB(t)
+	cfg := loadJobsConfig(t, config.HealthCheck{})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	js := &JobService{
+		cfg:       cfg,
+		Queries:   queries,
+		Events:    events.New(func(string) {}),
+		jobCtx:    ctx,
+		jobCancel: cancel,
+	}
+
+	if err := js.StartJob("missing-job"); !errors.Is(err, ErrJobNotFound) {
+		t.Fatalf("expected ErrJobNotFound for an unknown job, got %v", err)
+	}
+
+	if err := js.StartJob("Config Load Job"); err != nil {
+		t.Fatalf("expected the configured job to start, got %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		runs, err := queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+			Before:  math.MaxInt64,
+			JobSlug: "config-load-job",
+			Limit:   1,
+		})
+		if err != nil {
+			t.Fatalf("GetRuns: %v", err)
+		}
+		if len(runs) == 1 && runs[0].StatusID == Finished.Int64() {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected the started job to finish, got %+v", runs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestNewJobService_LoadsJobsAndRemovesOrphanedRuns(t *testing.T) {
+	dir := t.TempDir()
+
+	v := viper.New()
+	v.Set("log_level", "info")
+	v.Set("time_zone", "UTC")
+	v.Set("delete_runs_after_days", 0)
+	v.Set("db.location", dir)
+	v.Set("db.name", "service.sqlite")
+	v.Set("server.address", "127.0.0.1")
+	v.Set("server.port", 8156)
+	v.Set("terminal.allow_all_commands", true)
+	v.Set("jobs", []map[string]any{{
+		"name":     "Config Load Job",
+		"commands": []string{"echo hello"},
+	}})
+
+	cfg := config.NewStore(filepath.Join(dir, "config.yaml"))
+	if err := cfg.Load(v); err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	db, err := store.Open(cfg)
+	if err != nil {
+		t.Fatalf("failed to open database: %v", err)
+	}
+	orphan, err := sqlc.New(db).CreateRun(context.Background(), sqlc.CreateRunParams{
+		JobName:   "removed job",
+		JobSlug:   "removed-job",
+		StatusID:  Running.Int64(),
+		StartTime: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("failed to create orphaned run: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("failed to close database: %v", err)
+	}
+
+	js, err := NewJobService(cfg, events.New(func(string) {}))
+	if err != nil {
+		t.Fatalf("NewJobService: %v", err)
+	}
+	t.Cleanup(func() {
+		js.Shutdown()
+		js.Close()
+	})
+
+	if js.Scheduler == nil {
+		t.Fatal("expected a scheduler to be configured")
+	}
+	runs, err := js.Queries.GetRuns(context.Background(), sqlc.GetRunsParams{
+		Before:  math.MaxInt64,
+		JobSlug: orphan.JobSlug,
+		Limit:   1,
+	})
+	if err != nil {
+		t.Fatalf("GetRuns: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("expected the orphaned run to be removed, got %+v", runs)
 	}
 }
 

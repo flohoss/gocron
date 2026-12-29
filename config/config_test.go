@@ -416,6 +416,14 @@ func TestGetDBLocation_UsesConfiguredAbsoluteLocation(t *testing.T) {
 	}
 }
 
+func TestGetDBLocation_DefaultsToConfigFolder(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	store := &Store{filePath: configPath}
+	if got := store.DBLocation(); got != filepath.Dir(configPath) {
+		t.Fatalf("unexpected default db location: %q", got)
+	}
+}
+
 func TestGetDBName_UsesConfiguredName(t *testing.T) {
 	setConfigForTest(t, Config{DB: DBSettings{Name: "jobs.sqlite3"}})
 	if got := testStore.DBName(); got != "jobs.sqlite3" {
@@ -690,6 +698,21 @@ func TestGetTerminalSettings_ReturnsConfigValue(t *testing.T) {
 	}
 }
 
+func TestSoftware_ReturnsConfiguredEntries(t *testing.T) {
+	setConfigForTest(t, Config{
+		Software: []Software{{Name: "git", Version: "2.47.0"}},
+	})
+
+	software := testStore.Software()
+	if len(software) != 1 || software[0].Name != "git" {
+		t.Fatalf("unexpected software list: %v", software)
+	}
+	software[0].Name = "Mutated"
+	if got := testStore.Software()[0].Name; got != "git" {
+		t.Fatalf("expected software list to be cloned, got %q", got)
+	}
+}
+
 func TestSlugifyJobName(t *testing.T) {
 	cases := []struct {
 		input string
@@ -731,6 +754,22 @@ func TestValidateAndLoadConfig_AssignsJobSlug(t *testing.T) {
 	}
 	if jobs[0].Slug != "example-scheduled-happy-path" {
 		t.Fatalf("unexpected job slug: %q", jobs[0].Slug)
+	}
+}
+
+func TestValidateAndLoadConfig_RejectsJobNameWithoutSlug(t *testing.T) {
+	v := baseConfig()
+	v.Set("jobs", []map[string]any{{
+		"name":     "!!!",
+		"commands": []string{"echo test"},
+	}})
+
+	err := loadTestConfig(v)
+	if err == nil {
+		t.Fatal("expected a job name without a slug to be rejected")
+	}
+	if !strings.Contains(err.Error(), "non-empty slug") {
+		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
@@ -1034,6 +1073,15 @@ func TestValidateAndLoadConfig_ResolvesParallelBucketsToSlugs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(parallel, want) {
 		t.Fatalf("unexpected parallel buckets: got %v want %v", parallel, want)
+	}
+
+	buckets := testStore.ParallelBuckets()
+	if !reflect.DeepEqual(buckets, want) {
+		t.Fatalf("unexpected store parallel buckets: got %v want %v", buckets, want)
+	}
+	buckets[0].Name = "Mutated"
+	if got := testStore.ParallelBuckets()[0].Name; got != "Backups" {
+		t.Fatalf("expected parallel buckets to be cloned, got %q", got)
 	}
 }
 
