@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
+import BrandLogo from '../components/BrandLogo.vue';
 
 const route = useRoute();
 
@@ -32,7 +33,9 @@ function startLogin() {
     <div class="hero-content w-full flex-col">
       <div class="card w-full max-w-sm bg-base-100 shadow-xl">
         <div class="card-body gap-4">
-          <img class="mx-auto h-20" src="/static/logo.webp" alt="GoCron" />
+          <div class="flex justify-center">
+            <BrandLogo size="lg" data-test-id="brand" />
+          </div>
 
           <div v-if="errorMessage" role="alert" class="alert alert-error" data-test-id="login-error">
             <span class="icon-[bi--exclamation-triangle] size-5"></span>
