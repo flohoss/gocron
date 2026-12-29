@@ -40,9 +40,9 @@ watch(
       </Transition>
     </RouterView>
   </div>
-  <div v-else class="container pb-2 pt-3 md:py-4 lg:py-6">
+  <div v-else class="container flex h-dvh flex-col pb-2 md:pb-4 lg:pb-6">
     <AppHeader />
-    <main>
+    <main class="flex min-h-0 flex-1 flex-col">
       <RouterView v-slot="{ Component }">
         <Transition mode="out-in">
           <component :is="Component" />

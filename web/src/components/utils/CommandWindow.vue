@@ -62,7 +62,7 @@ onUpdated(() => {
 </script>
 
 <template>
-  <div class="bg-base-300 w-full text-sm rounded-xl">
+  <div class="flex h-full min-h-0 w-full flex-col bg-base-300 text-sm rounded-xl">
     <div class="flex justify-between gap-5 bg-base-200 rounded-t-xl padding">
       <div class="flex items-center gap-2">
         <div class="console-btn bg-error text-error hover:text-error-content"></div>
@@ -75,7 +75,7 @@ onUpdated(() => {
     <div
       ref="scrollContainer"
       data-test-id="command-scroll"
-      class="flex flex-col h-[calc(100vh-13rem)] md:h-[calc(100vh-15rem)] lg:h-[calc(100vh-19rem)] overflow-scroll overscroll-none p-4"
+      class="flex min-h-0 flex-1 flex-col overflow-scroll overscroll-none p-4"
       @scroll="emit('scroll', $event)"
     >
       <slot></slot>

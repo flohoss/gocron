@@ -31,14 +31,14 @@ const cron = computed(() => (job.disable_cron ? '-' : job.cron));
   <RouterLink
     data-test-id="job-link"
     :data-test-name="job.name"
-    class="flex justify-between items-center group last:mb-8 lg:last:mb-0 hover:cursor-pointer"
+    class="flex justify-between items-center group last:mb-8 lg:last:mb-0 hover:cursor-pointer px-4"
     :to="url"
   >
-    <div class="pl-4 truncate">
+    <div class="truncate">
       <div class="group-hover:text-primary hover-animation text-2xl font-medium truncate">{{ job.name }}</div>
       <div class="text-secondary text-sm truncate">{{ cron }}</div>
     </div>
-    <div class="text-sm">
+    <div class="shrink-0 text-sm">
       <ul class="steps" v-if="runs">
         <JobStep v-for="run in runs" :key="run.id" :run="run" />
       </ul>
