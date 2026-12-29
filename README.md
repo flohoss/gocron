@@ -11,13 +11,41 @@ A self-hosted task scheduler built with Go and Vue.js. Define recurring jobs in 
 
 </div>
 
+## Screenshots
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/jobs-dark.webp" />
+    <img src="assets/jobs-light.webp" width="800" alt="Jobs overview" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/job-dark.webp" />
+    <img src="assets/job-light.webp" width="800" alt="Job runs and logs" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.webp" />
+    <img src="assets/terminal-light.webp" width="800" alt="Terminal" />
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/filter-dark.webp" />
+    <img src="assets/filter-light.webp" width="400" alt="Job selection" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/api-dark.webp" />
+    <img src="assets/api-light.webp" width="400" alt="API documentation" />
+  </picture>
+</p>
+
 ## Table of Contents
 
 - [Quick Start](#quick-start)
   - [NixOS](#nixos)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Documentation](#documentation)
-- [Screenshots](#screenshots)
 - [Development](#development)
 - [License](#license)
 
@@ -97,34 +125,6 @@ See the [package](https://search.nixos.org/packages?query=gocron) and [module op
 - [Configuration](docs/configuration.md) — job definitions, settings, environment overrides, reloads, proxies, and OIDC.
 - [Operations](docs/operations.md) — scheduling behavior, failures, retries, shutdown, retention, and notifications.
 - [Safety & security](docs/security.md) — command execution, terminal access, authentication, and secrets.
-
-## Screenshots
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/jobs-dark.webp" />
-    <img src="assets/jobs-light.webp" width="500" alt="Jobs overview" />
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/job-dark.webp" />
-    <img src="assets/job-light.webp" width="500" alt="Job runs and logs" />
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.webp" />
-    <img src="assets/terminal-light.webp" width="500" alt="Terminal" />
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/filter-dark.webp" />
-    <img src="assets/filter-light.webp" width="500" alt="Job selection" />
-  </picture>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/api-dark.webp" />
-    <img src="assets/api-light.webp" width="500" alt="API documentation" />
-  </picture>
-</p>
 
 ## Development
 
