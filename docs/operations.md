@@ -51,6 +51,8 @@ If the container is killed hard (`SIGKILL`, OOM, power loss), the graceful path 
 
 `delete_runs_after_days` controls how long run history (logs, exit status) is kept in SQLite. Set to `0` to retain forever. A daily cleanup job runs at midnight to prune old records.
 
+The job detail page shows the five newest runs and loads older runs in pages as you scroll to the top. `GET /api/runs/{job_name}` accepts an optional `before` Unix-millisecond cursor and returns runs started before it.
+
 ## Failure notifications
 
 Configure the `healthcheck` section to send HTTP callbacks around each run: a `start` ping before the run, a `failure` ping for every failed command, and an `end` ping only when the whole run succeeded. A single job triggered from the UI or API is pinged the same way, so one failed job can never be followed by a success callback. Each phase supports a URL, query params, and a JSON body. This is designed for [Gatus external endpoints with heartbeat](https://gatus.io/docs/monitoring-push-based) — Gatus marks the endpoint unhealthy if it stops receiving pings, and each ping's `success` param feeds its failure counters, so you're alerted both when a job fails and when it doesn't run at all.
