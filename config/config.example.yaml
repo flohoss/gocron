@@ -176,7 +176,7 @@ jobs:
 
     commands:
       - echo "start"
-      - sleep 10
+      - sleep 2
       - date
       - echo "done"
 
@@ -188,7 +188,7 @@ jobs:
     commands:
       - echo "before fail"
       - false
-      - sleep 10
+      - sleep 2
       - echo "continues"
 
   - name: 'Example Env Expansion'
@@ -201,7 +201,7 @@ jobs:
         value: 'default-value'
     commands:
       - echo "value=${TEST_VALUE}"
-      - sleep 10
+      - sleep 2
       - echo "value=${TEST_VALUE} done"
 
   - name: 'Example Timeout And Retries'
@@ -217,7 +217,7 @@ jobs:
 
     commands:
       - echo "timeout and retries configured"
-      - sleep 10
+      - sleep 2
       - echo "timeout and retries done"
 
   - name: 'Example Manual Long Running'
