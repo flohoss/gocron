@@ -100,29 +100,30 @@ See the [package](https://search.nixos.org/packages?query=gocron) and [module op
 
 ## Screenshots
 
-### Dark mode
-
 <p align="center">
-  <img src="assets/jobs-dark.webp" width="500" />
-  <img src="assets/job-dark.webp" width="500" />
-  <img src="assets/terminal-dark.webp" width="500" />
-  <img src="assets/filter-dark.webp" width="500" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/jobs-dark.webp" />
+    <img src="assets/jobs-light.webp" width="500" alt="Jobs overview" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/job-dark.webp" />
+    <img src="assets/job-light.webp" width="500" alt="Job runs and logs" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/terminal-dark.webp" />
+    <img src="assets/terminal-light.webp" width="500" alt="Terminal" />
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/filter-dark.webp" />
+    <img src="assets/filter-light.webp" width="500" alt="Job selection" />
+  </picture>
 </p>
 
-### Light mode
-
 <p align="center">
-  <img src="assets/jobs-light.webp" width="500" />
-  <img src="assets/job-light.webp" width="500" />
-  <img src="assets/terminal-light.webp" width="500" />
-  <img src="assets/filter-light.webp" width="500" />
-</p>
-
-### API Docs
-
-<p align="center">
-  <img src="assets/api-dark.webp" width="500" />
-  <img src="assets/api-light.webp" width="500" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/api-dark.webp" />
+    <img src="assets/api-light.webp" width="500" alt="API documentation" />
+  </picture>
 </p>
 
 ## Development
